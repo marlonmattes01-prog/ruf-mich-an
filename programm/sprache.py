@@ -1,4 +1,4 @@
-"""Deutsche Sprachausgabe und Spracherkennung, beides lokal auf dem PC."""
+"""Deutsche Sprachausgabe und Spracherkennung, beides lokal auf dem Computer."""
 import os
 import re
 import shutil

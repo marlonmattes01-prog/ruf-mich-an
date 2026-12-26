@@ -76,6 +76,12 @@ def finde_claude():
             kandidaten.append(os.path.join(os.path.dirname(w), "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"))
         kandidaten.append(w)
     kandidaten.append(os.path.join(os.path.expanduser("~"), ".local", "bin", "claude" + (".exe" if sys.platform == "win32" else "")))
+    if sys.platform == "darwin":
+        # Aus der App gestartet fehlen diese Ordner oft im Suchpfad.
+        kandidaten += ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        app = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Claude", "claude-code", "*")
+        for teil in (("claude.app", "Contents", "MacOS", "claude"), ("claude",)):
+            kandidaten += sorted(glob.glob(os.path.join(app, *teil)), key=os.path.getmtime, reverse=True)
     if a := os.environ.get("APPDATA"):
         kandidaten += sorted(glob.glob(os.path.join(a, "Claude", "claude-code", "*", "claude.exe")), key=os.path.getmtime, reverse=True)
     return next((k for k in kandidaten if k and os.path.isfile(k)), None)
@@ -132,7 +138,7 @@ class Denker:
     def __init__(self, frage, kontext="", hintergrund="", optionen=(), modell="sonnet", art="normal", regie=False, gedaechtnis=None, extra=("--effort", "low"), denken="0"):
         prog = finde_claude()
         if not prog:
-            raise DenkFehler("Claude Code wurde auf diesem PC nicht gefunden.")
+            raise DenkFehler("Claude Code wurde auf diesem Computer nicht gefunden.")
         self.gedaechtnis = gedaechtnis if gedaechtnis and gedaechtnis.chats else None
         self.ordner = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         anweisung = os.path.join(self.ordner.name, "anweisung.txt")

@@ -5,15 +5,18 @@ CLAUDE-ANRUF - Claude ruft dich auf dem Handy an
    (normale Anmeldung, NICHT "SIP-Konto eines Drittanbieters").
    Mikrofon und Benachrichtigungen erlauben. Bei Android zusätzlich
    Vollbild-Benachrichtigungen erlauben und die Akku-Optimierung für Linphone ausschalten.
-3. PC: ZIP entpacken (Rechtsklick > Alle extrahieren), einrichten.bat doppelt anklicken.
+3. Windows: ZIP entpacken (Rechtsklick > Alle extrahieren), einrichten.bat doppelt anklicken.
+   Mac: App "Terminal" öffnen, "bash " tippen (mit Leerzeichen), die Datei
+   einrichten.command in das Fenster ziehen und Enter drücken.
    Benutzername und Passwort eingeben, dann klingelt dein Handy zum Test.
 
 Während des Gesprächs: einfach sprechen oder die Ziffern in der App drücken.
 Außer Haus: /unterwegs eingeben, dann darf Claude anrufen.
 Wieder da: /zuhause eingeben, dann fragt Claude im Chat (Grundeinstellung).
-Stimme, Art zu reden oder ElevenLabs ändern: einstellungen.bat im Ordner
-Benutzerordner\ClaudeAnruf starten.
-Der PC muss an und online sein. Zwischen 21 und 8 Uhr wird nicht angerufen.
+Stimme, Art zu reden, ElevenLabs oder das Lesen von Chats ändern: im
+Benutzerordner unter ClaudeAnruf einstellungen.bat starten, am Mac
+einstellungen.command.
+Der Computer muss an, wach und online sein. Zwischen 21 und 8 Uhr wird nicht angerufen.
 
 Installiert wird nach: Benutzerordner\ClaudeAnruf
 Entfernen: diesen Ordner und den Ordner .claude-anruf löschen.

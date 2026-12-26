@@ -1,0 +1,51 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, mac]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Einrichten wie auf einem echten Mac
+        run: bash programm/einrichten.command --nur-installieren
+      - name: Zweiter Lauf (Aktualisierung)
+        run: bash "$HOME/ClaudeAnruf/einrichten.command" --nur-installieren
+      - name: Umschalten wie das Plugin
+        run: |
+          "$HOME/ClaudeAnruf/.venv/bin/python" "$HOME/ClaudeAnruf/anruf.py" --modus unterwegs
+          "$HOME/ClaudeAnruf/.venv/bin/python" "$HOME/ClaudeAnruf/anruf.py" --modus zuhause | grep '"zuhause"'
+          "$HOME/ClaudeAnruf/.venv/bin/python" "$HOME/ClaudeAnruf/anruf.py" --modus status
+      - name: Tests mit ganzem Anruf
+        run: |
+          "$HOME/ClaudeAnruf/.uv/uv" pip install -q --python "$HOME/ClaudeAnruf/.venv/bin/python" pytest cryptography
+          set -o pipefail
+          "$HOME/ClaudeAnruf/.venv/bin/python" -m pytest -q programm/tests -k "not echte and not gespraeche and not gehirn" 2>&1 | tee log.txt \
+            || { grep -E '^E |^FAILED|passed|failed' log.txt | cut -c1-600 | head -20 | while read -r z; do echo "::error::$z"; done; exit 1; }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r programm/requirements.txt pytest cryptography
+      - name: Tests mit ganzem Anruf
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q programm/tests -k "not echte and not gespraeche and not gehirn" 2>&1 | tee log.txt \
+            || { grep -E '^E |^FAILED|passed|failed' log.txt | cut -c1-600 | head -20 | while read -r z; do echo "::error::$z"; done; exit 1; }

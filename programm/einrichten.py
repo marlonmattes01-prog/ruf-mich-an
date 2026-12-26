@@ -14,6 +14,7 @@ import elevenlabs_stimme as eleven
 import gedaechtnis
 import sprache
 
+MAC = sys.platform == "darwin"
 PROBE = "Hey, hier ist Claude. Kurze Frage: Soll der Knopf lieber blau oder grün werden?"
 
 
@@ -30,7 +31,7 @@ def frage_geheim(text):
         w = getpass.getpass(text).strip()
         if all(32 <= ord(c) for c in w):
             return w
-        print("  Das kam nicht richtig an. Füg es mit der rechten Maustaste ein, nicht mit Strg+V.")
+        print("  Das kam nicht richtig an. Füg es mit " + ("Cmd+V ein." if MAC else "der rechten Maustaste ein, nicht mit Strg+V."))
 
 
 def speichere(cfg):
@@ -158,6 +159,8 @@ def waehle_ordner(bisher):
         e = input("Welche Ordner? (Enter = " + ("so lassen" if bisher else "keine") + ") ").strip().strip('"')
         if not e:
             return bisher
+        if MAC:                    # Hineingezogene Ordner kommen mit "\\ " statt Leerzeichen an.
+            e = re.sub(r"\\(.)", r"\1", e.strip("'"))
         if re.fullmatch(r"[\d\s,;]+", e):
             nummern = [int(x) for x in re.findall(r"\d+", e)]
             if all(1 <= x <= len(da) for x in nummern):
@@ -169,7 +172,7 @@ def waehle_ordner(bisher):
             print(f"  Dort {'gibt es bisher keine Chats. Neue werden automatisch gelesen' if not n else f'gefunden: {n} Chats'}.")
             return list(dict.fromkeys([*bisher, pfad]))
         else:
-            print("  Diesen Ordner gibt es nicht. Kopier den Pfad am besten oben aus dem Explorer-Fenster.")
+            print("  Diesen Ordner gibt es nicht. " + ("Zieh den Ordner am besten aus dem Finder in dieses Fenster." if MAC else "Kopier den Pfad am besten oben aus dem Explorer-Fenster."))
 
 
 def elevenlabs(cfg):

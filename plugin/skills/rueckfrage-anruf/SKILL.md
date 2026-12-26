@@ -7,12 +7,12 @@ description: Ruft den Nutzer auf dem Handy an, um eine Rückfrage zu klären, un
 
 Der Nutzer möchte bei echten Rückfragen angerufen werden, aber nur, wenn er
 außer Haus ist. Das schaltet er mit `/unterwegs` und `/zuhause` um; der Stand
-gilt für alle Sitzungen auf dem PC und kann sich jederzeit ändern. Das
+gilt für alle Sitzungen auf dem Computer und kann sich jederzeit ändern. Das
 Anrufprogramm prüft ihn selbst bei jedem Anruf. Kläre selbst, was du
 aus Auftrag, Code oder sinnvollen Standards ableiten kannst, und stelle pro
 Anruf eine klare Frage.
 
-Das Anrufprogramm liegt auf dem PC des Nutzers in `ClaudeAnruf` im
+Das Anrufprogramm liegt auf dem Computer des Nutzers in `ClaudeAnruf` im
 Benutzerordner. Fehlt es (zum Beispiel in einer Cloud-Sitzung), frage im Chat.
 
 ## Ablauf
@@ -34,10 +34,18 @@ Benutzerordner. Fehlt es (zum Beispiel in einer Cloud-Sitzung), frage im Chat.
    - `optionen` (höchstens 9) möglichst immer angeben: Dann geht die Antwort
      auch per Taste, und das ist am zuverlässigsten.
 
-2. Starte den Anruf im Hintergrund oder mit 10 Minuten Zeitlimit:
+2. Starte den Anruf im Hintergrund oder mit 10 Minuten Zeitlimit.
+
+   Windows:
 
    ```bash
    "$USERPROFILE/ClaudeAnruf/.venv/Scripts/python.exe" "$USERPROFILE/ClaudeAnruf/anruf.py" --datei "<Pfad zur JSON-Datei>"
+   ```
+
+   Mac:
+
+   ```bash
+   "$HOME/ClaudeAnruf/.venv/bin/python" "$HOME/ClaudeAnruf/anruf.py" --datei "<Pfad zur JSON-Datei>"
    ```
 
 3. Lies das JSON der Ausgabe.

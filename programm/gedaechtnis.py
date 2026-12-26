@@ -44,7 +44,7 @@ def _arbeitsordner(datei):
 
 
 def projekte():
-    """Alle Projektordner mit Chats auf diesem PC: [(Pfad, letzte Änderung, Anzahl, [Chat-Ordner])], neueste zuerst."""
+    """Alle Projektordner mit Chats auf diesem Computer: [(Pfad, letzte Änderung, Anzahl, [Chat-Ordner])], neueste zuerst."""
     aus = {}
     try:
         ordner = [p for p in _basis().iterdir() if p.is_dir()]

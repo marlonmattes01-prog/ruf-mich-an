@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 LIES_MICH.txt text eol=crlf
+*.command text eol=lf
+*.plugin binary

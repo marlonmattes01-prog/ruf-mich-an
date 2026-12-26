@@ -26,14 +26,15 @@ from sip import Anruf, AnrufFehler
 
 ORDNER = Path(os.environ.get("CLAUDE_ANRUF_ORDNER", Path.home() / ".claude-anruf"))
 DIENST = "ClaudeAnruf"
-VERSION = "1.2"
+VERSION = "1.3"
+EINRICHTUNG = "einrichten.bat" if sys.platform == "win32" else "einrichten.command"
 
 
 def lade_config():
     try:
         return json.loads((ORDNER / "config.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise AnrufFehler("nicht_eingerichtet", "Noch nicht eingerichtet. Bitte zuerst einrichten.bat starten.")
+        raise AnrufFehler("nicht_eingerichtet", "Noch nicht eingerichtet. Bitte zuerst " + EINRICHTUNG + " starten.")
 
 
 def lade_passwort(cfg):
@@ -42,7 +43,7 @@ def lade_passwort(cfg):
     import keyring
     p = keyring.get_password(DIENST, cfg["absender"])
     if not p:
-        raise AnrufFehler("nicht_eingerichtet", "Kein Passwort gespeichert. Bitte einrichten.bat erneut starten.")
+        raise AnrufFehler("nicht_eingerichtet", "Kein Passwort gespeichert. Bitte " + EINRICHTUNG + " erneut starten.")
     return p
 
 

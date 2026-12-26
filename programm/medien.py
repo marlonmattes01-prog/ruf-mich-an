@@ -18,7 +18,7 @@ RATE = 16000        # Aufnahme vom Handy, passend für die Spracherkennung
 FRAME = RATE // 50  # 20 ms
 AUS_RATE = 48000    # Claudes Stimme
 AUS_FRAME = AUS_RATE // 50
-BITRATE = 64000
+BITRATE = 96000
 
 try:
     import av
@@ -79,7 +79,7 @@ class OpusKodierer:
     def __init__(self, bitrate=BITRATE):
         c = av.CodecContext.create("libopus", "w")
         c.sample_rate, c.layout, c.format, c.bit_rate = AUS_RATE, "mono", "s16", bitrate
-        c.options = {"application": "voip", "fec": "1", "packet_loss": "10", "frame_duration": "20", "vbr": "on"}
+        c.options = {"application": "audio", "fec": "1", "packet_loss": "10", "frame_duration": "20", "vbr": "on"}
         c.open()
         self.c, self.pts = c, 0
 

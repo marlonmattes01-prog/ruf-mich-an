@@ -8,8 +8,10 @@ import datetime
 import difflib
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -23,7 +25,7 @@ from sip import Anruf, AnrufFehler
 
 ORDNER = Path(os.environ.get("CLAUDE_ANRUF_ORDNER", Path.home() / ".claude-anruf"))
 DIENST = "ClaudeAnruf"
-VERSION = "1.0"
+VERSION = "1.1"
 
 
 def lade_config():
@@ -137,12 +139,61 @@ def kurz_gesprochen(pcm):
     return int(np.sum(rms > 700)) >= 8
 
 
+class Zug:
+    """Ein Gesprächszug von Claude: verstehen, denken und Stimme erzeugen, alles nebenher.
+
+    Startet schon in der Sprechpause. Redet die Person doch weiter, wird er verworfen.
+    """
+    UNFERTIG = r"(und|oder|aber|weil|dass|also|wenn|ob|mit|für|der|die|das|den|dem|ein|eine|einen|äh|ähm|hm|ich|nicht)"
+
+    def __init__(self, kopf, erkenner=None, audio=None, text="", vorsatz="", ohne_antwort=lambda t: False):
+        self.kopf, self.e, self.audio, self.text = kopf, erkenner, audio, text
+        self.vorsatz, self.ohne_antwort = vorsatz, ohne_antwort
+        self.ton, self.saetze, self.d, self.fehler = queue.Queue(), [], None, None
+        self.weg, self.fertig = threading.Event(), threading.Event()
+        self.gefragt = False
+        self.faden = threading.Thread(target=self._lauf, daemon=True)
+        self.faden.start()
+
+    def _lauf(self):
+        try:
+            if self.audio is not None:
+                self.text = self.e.text(self.audio)
+            if self.weg.is_set() or not self.text or self.ohne_antwort(self.text):
+                return
+            self.gefragt = True
+            self.d = self.kopf.antworte(self.vorsatz + self.text, satz=self._satz)
+        except Exception as e:
+            self.fehler = e
+        finally:
+            self.fertig.set()
+
+    def _satz(self, satz):
+        if self.weg.is_set():
+            return
+        self.saetze.append(satz)
+        for x in sprache.sprich_stuecke(satz):
+            if self.weg.is_set():
+                return
+            self.ton.put(x)
+
+    def bereit(self):
+        return self.fertig.is_set() or not self.ton.empty()
+
+    def pause(self):
+        """So lange muss es still sein, bevor Claude spricht."""
+        t = self.text.strip().lower()
+        return 1.6 if t.endswith(("...", "…", ",")) or re.search(rf"\b{self.UNFERTIG}[.!?]?$", t) else 0.75
+
+
 class Gespraech:
     HOECHSTDAUER = 300
 
     def __init__(self, anruf, medien, erkenner, tts=sprache.sprich_zu_pcm):
         self.a, self.m, self.e, self.tts = anruf, medien, erkenner, tts
         self.verlauf = []
+        self.wartezeiten = []     # vom Ende deiner Worte bis zu Claudes erstem Ton
+        self.wort_ende = None
         self.beginn = time.monotonic()
         self.unterbrechbar = self.unterbrochen = False
         self.ergebnis = None      # gilt auch, wenn beim Abschied aufgelegt wird
@@ -190,6 +241,10 @@ class Gespraech:
                 self.m.schweig()
                 return t
             time.sleep(0.02)
+        self._klinge_ab(gehoert)
+        return None
+
+    def _klinge_ab(self, gehoert):
         time.sleep(0.25)          # Echo der eigenen Stimme abklingen lassen
         rest = self.m.hole_audio()
         if self.unterbrechbar:
@@ -197,7 +252,57 @@ class Gespraech:
             ende = np.concatenate([gehoert, rest])[-RATE * 3 // 2:]
             if kurz_gesprochen(ende):
                 self.angefangen = ende
+
+    def sage_zug(self, zug):
+        """Spricht einen Zug, während er noch entsteht. Rückgabe wie bei sage()."""
+        eintrag = {"wer": "claude", "text": ""}
+        self.verlauf.append(eintrag)
+        self.m.hole_audio()
+        self.unterbrochen, gehoert = False, np.zeros(0, np.int16)
+
+        def halt():
+            zug.weg.set()
+            self.m.schweig()
+        try:
+            while True:
+                fertig = zug.fertig.is_set()      # zuerst lesen, sonst ginge der letzte Ton verloren
+                while not zug.ton.empty():
+                    self.m.spreche(zug.ton.get())
+                    if self.wort_ende:
+                        self.wartezeiten.append(round(time.monotonic() - self.wort_ende, 1))
+                        self.wort_ende = None
+                eintrag["text"] = sprache.ohne_regie(" ".join(zug.saetze))
+                if zug.d:
+                    self._merke(zug.d)
+                if fertig and not self.m.spricht():
+                    break
+                self._pruefe()
+                if self.unterbrechbar:
+                    gehoert = np.concatenate([gehoert, self.m.hole_audio()])[-RATE * 2:]
+                    if self.m.spricht() and redet_dazwischen(gehoert):
+                        halt()
+                        self.angefangen, self.unterbrochen = gehoert, True
+                        return None
+                if t := self.taste():
+                    halt()
+                    return t
+                time.sleep(0.02)
+        except Aufgelegt:
+            # Beim Tschüss aufgelegt: Die Entscheidung kann noch unterwegs sein.
+            zug.weg.set()
+            zug.fertig.wait(5)
+            if zug.d:
+                self._merke(zug.d)
+            raise
+        if zug.fehler:
+            raise zug.fehler
+        self._klinge_ab(gehoert)
         return None
+
+    def _merke(self, d):
+        self.ergebnis = {"status": d["status"], "antwort": d.get("antwort"),
+                         "bestaetigt": d["status"] == "beantwortet"} if d.get("ende") else None
+        return self.ergebnis
 
     def verabschiede(self, text):
         """Wer beim Tschüss auflegt, hat trotzdem geantwortet."""
@@ -206,8 +311,13 @@ class Gespraech:
         except (Aufgelegt, AnrufFehler, sprache.SprachFehler):
             pass
 
-    def hoere(self, warte=12.0, pause=1.2, hoechstens=30.0):
-        """Nimmt auf, bis eine Sprechpause entsteht. Gibt (taste, audio) zurück."""
+    def hoere(self, warte=12.0, pause=1.0, hoechstens=30.0, starte=None):
+        """Nimmt auf, bis eine Sprechpause entsteht. Gibt (taste, audio) zurück.
+
+        starte: macht aus dem bisherigen Ton schon in der Pause einen Zug. Der kommt dann statt
+        des Tons zurück, sobald er sprechen kann und die Pause lang genug war.
+        """
+        zug, stand = None, 0
         teile, rms, zeiten = [], [], []
         rest, self.angefangen = self.angefangen, np.zeros(0, np.int16)
         gesprochen, letzter = False, 0
@@ -215,6 +325,8 @@ class Gespraech:
         while True:
             self._pruefe()
             if t := self.taste():
+                if zug:
+                    zug.weg.set()
                 return t, None
             time.sleep(0.02)
             rest = np.concatenate([rest, self.m.hole_audio()])
@@ -225,6 +337,19 @@ class Gespraech:
                 rms.append(float(np.sqrt(np.mean(b.astype(np.float32) ** 2))))
                 zeiten.append(jetzt)
             gesprochen, letzter = sprachgrenzen(rms)
+            if starte and gesprochen:
+                still = jetzt - zeiten[letzter]
+                if zug and letzter > stand + 5:       # redet doch weiter
+                    zug.weg.set()
+                    zug = None
+                if zug is None and (still > 0.25 or jetzt - beginn > hoechstens):
+                    zug, stand = starte(np.concatenate(teile[:letzter + 18])), letzter
+                if zug and zug.bereit() and still > zug.pause():
+                    self.wort_ende = zeiten[letzter]
+                    return None, zug
+                if jetzt - beginn > hoechstens + 25:
+                    return None, zug
+                continue
             if gesprochen and jetzt - zeiten[letzter] > pause:
                 return None, np.concatenate(teile)
             if not gesprochen and jetzt - beginn > warte:
@@ -251,37 +376,48 @@ class Gespraech:
         """Freies Gespräch: Claude entscheidet nach jeder Antwort, was es sagt."""
         self.beginn = time.monotonic()
         self.unterbrechbar = True
-        gesagt, pcm, stille, fertig = einstieg_text_, einstieg, 0, None
+        gesagt, stille, fertig, verworfen = einstieg_text_, 0, None, []
         time.sleep(1.2)
+        taste = self.sage(einstieg_text_, einstieg)
         while True:
-            taste = self.sage(gesagt, pcm)
-            pcm = None
-            unterbrochen = self.unterbrochen
-            if taste:
-                self.verlauf.append({"wer": "du", "text": f"[Taste {taste}]"})
-                text = ""
-            else:
+            unterbrochen, zug = self.unterbrochen, None
+
+            def ohne_antwort(text):
+                return (self.unterbrechbar and ist_echo(text, sprache.ohne_regie(gesagt))
+                        or fertig is not None and ist_abschied(text))
+
+            def starte(audio=None, text="", hinweis=""):
+                if verworfen and verworfen[-1].gefragt:
+                    hinweis = ("[Die Person hat weitergeredet, bevor du etwas gesagt hast. Deine letzte Antwort hat sie nicht "
+                               "gehört, sie zählt nicht. Hier ist alles, was sie gesagt hat:] ")
+                elif unterbrochen and audio is not None:
+                    hinweis = "[Du wurdest unterbrochen] "
+                z = Zug(kopf, self.e, audio, text, hinweis, ohne_antwort if audio is not None else lambda t: False)
+                verworfen.append(z)
+                return z
+            verworfen.clear()
+            sprache.waerme()
+            if not taste:
                 # Nach dem Abschied kurz warten, falls noch ein Einwand kommt.
-                taste, text = self.verstehe(warte=2.5 if fertig else 10.0)
-            if text and self.unterbrechbar and ist_echo(text, sprache.ohne_regie(gesagt)):
+                taste, zug = self.hoere(warte=2.5 if fertig else 10.0, starte=starte)
+            text = f"[Taste {taste}]" if taste else zug.text if zug else ""
+            if zug and not zug.fehler and self.unterbrechbar and text and ist_echo(text, sprache.ohne_regie(gesagt)):
                 self.unterbrechbar = False   # Lautsprecher-Echo: nicht mehr unterbrechen lassen
-                self.verlauf.pop()
+                taste = self.sage(gesagt)
                 continue
-            if fertig and (not (taste or text) or ist_abschied(text)):
+            if text:
+                self.verlauf.append({"wer": "du", "text": text})
+            if fertig and (not text or ist_abschied(text)):
                 return fertig
-            stille = 0 if taste or text else stille + 1
+            stille = 0 if text else stille + 1
             if stille >= 3:
                 self.verabschiede("Ich höre dich leider nicht. Ich frage dich im Chat. Tschüss!")
                 return {"status": "nicht_verstanden", "antwort": None, "bestaetigt": False}
-            d = kopf.antworte(("[Du wurdest unterbrochen] " if unterbrochen and text else "")
-                              + (f"[Taste {taste}]" if taste else text or "[Stille]"))
-            gesagt, fertig = d["sage"], None
-            if d.get("ende"):
-                ja = d["status"] == "beantwortet"
-                fertig = {"status": d["status"], "antwort": d.get("antwort"), "bestaetigt": ja}
-                self.ergebnis = fertig
-            else:
-                self.ergebnis = None
+            if taste or not text:
+                zug = starte(text=text or "[Stille]")
+            taste = self.sage_zug(zug)
+            gesagt = " ".join(zug.saetze)
+            fertig = self._merke(zug.d) if zug.d else None
 
     def bestaetige(self, inhalt):
         """True = ja, False = nein, None = unklar, Text = geänderte Antwort."""
@@ -431,7 +567,8 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
             kopf.ende()
     v = m.verlust()
     erg |= {"gehirn": bool(kopf), "stimme": sprache.benutzt(),
-            "tonqualitaet": "HD" if m.codec == "opus" else "Telefon", "verlauf": g.verlauf, "dauer_sekunden": round(time.monotonic() - beginn),
+            "tonqualitaet": "HD" if m.codec == "opus" else "Telefon", "wartezeiten_sekunden": g.wartezeiten,
+            "verlauf": g.verlauf, "dauer_sekunden": round(time.monotonic() - beginn),
             "paketverlust_prozent": None if v is None else round(v * 100, 1)}
     return erg
 

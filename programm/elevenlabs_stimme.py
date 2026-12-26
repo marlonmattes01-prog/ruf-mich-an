@@ -1,8 +1,11 @@
 """Stimmen von ElevenLabs (freiwillig, mit eigenem Konto und API-Schlüssel)."""
+import base64
+import http.client
 import json
 import os
 import re
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -99,11 +102,85 @@ def stimmen_id(eingabe):
     return m and m.group(1)
 
 
-def sprich(text, schluessel, stimme, modell=MODELL):
-    """Gibt (Ton, Abtastrate) zurück."""
+def _auftrag(text, modell):
     daten = {"text": text, "model_id": modell}
     if "multilingual_v2" not in modell:
         daten["language_code"] = "de"
+    return daten
+
+
+class Leitung:
+    """Eine offene Verbindung für das ganze Gespräch. Der Ton kommt schon, während er noch erzeugt wird."""
+
+    def __init__(self):
+        self.c, self.sperre = None, threading.Lock()
+
+    def _verbinde(self):
+        ktx = ssl.create_default_context()
+        ktx.load_verify_locations(certifi.where())
+        host = urllib.parse.urlparse(URL).hostname
+        umweg = urllib.request.getproxies().get("https")
+        if not umweg or urllib.request.proxy_bypass(host):
+            c = http.client.HTTPSConnection(host, timeout=8, context=ktx)
+        else:
+            u = urllib.parse.urlparse(umweg)
+            c = http.client.HTTPSConnection(u.hostname, u.port or 8080, timeout=8, context=ktx)
+            wer = f"{urllib.parse.unquote(u.username)}:{urllib.parse.unquote(u.password or '')}" if u.username else ""
+            c.set_tunnel(host, 443, {"Proxy-Authorization": "Basic " + base64.b64encode(wer.encode()).decode()} if wer else {})
+        c.connect()
+        return c
+
+    def _zu(self):
+        if self.c:
+            self.c.close()
+        self.c = None
+
+    def waerme(self):
+        """Baut die Verbindung schon auf, bevor sie gebraucht wird."""
+        with self.sperre:
+            try:
+                self.c = self.c or self._verbinde()
+            except (OSError, http.client.HTTPException):
+                self._zu()
+
+    def sprich(self, text, schluessel, stimme, modell=MODELL):
+        """Liefert den Ton (48 kHz) stückweise."""
+        pfad = f"/v1/text-to-speech/{urllib.parse.quote(stimme)}/stream?output_format=pcm_48000"
+        with self.sperre:
+            fertig = False
+            try:
+                for versuch in range(2):
+                    alt = self.c is not None
+                    try:
+                        self.c = self.c or self._verbinde()
+                        self.c.request("POST", pfad, json.dumps(_auftrag(text, modell)),
+                                       {"xi-api-key": schluessel, "Content-Type": "application/json"})
+                        r = self.c.getresponse()
+                        break
+                    except (OSError, http.client.HTTPException):
+                        self._zu()
+                        if versuch or not alt:     # nur eine eingeschlafene Verbindung neu aufbauen
+                            raise
+                if r.status != 200:
+                    raise _fehler(r.status, r.read())
+                rest = b""
+                while roh := r.read1(16384):
+                    roh = rest + roh
+                    n = len(roh) // 2 * 2
+                    rest = roh[n:]
+                    if n:
+                        yield np.frombuffer(roh[:n], "<i2")
+                fertig = not r.will_close
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                raise ElevenFehler("netz", f"ElevenLabs ist nicht erreichbar: {e}") from None
+            finally:
+                if not fertig:
+                    self._zu()
+
+
+def sprich(text, schluessel, stimme, modell=MODELL):
+    """Gibt (Ton, Abtastrate) zurück."""
+    daten = _auftrag(text, modell)
     for i, (fmt, rate) in enumerate(FORMATE):
         try:
             roh = _hole(schluessel, f"/v1/text-to-speech/{urllib.parse.quote(stimme)}?output_format={fmt}", daten)

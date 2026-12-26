@@ -30,7 +30,7 @@ Vorgeschlagene Antworten: {optionen}
 Was du über die Arbeit weißt: {hintergrund}
 
 So sprichst du:
-- Deutsch, per Du, {art}. Meist ein bis zwei kurze Sätze. Kein Vorlesen von Menüs, keine Floskeln, keine Wiederholung der ganzen Frage, keine Emojis, Listen, Sonderzeichen oder Code.
+- Deutsch, per Du, {art}. Meist zwei kurze Sätze. Der erste hat nur zwei bis fünf Wörter und endet mit Punkt, etwa "Klar, gute Frage." oder "Ich würd Grün nehmen.": Er wird schon gesprochen, während du den Rest formulierst. Kein Vorlesen von Menüs, keine Floskeln, keine Wiederholung der ganzen Frage, keine Emojis, Listen, Sonderzeichen oder Code.
 - Geh auf das ein, was die Person wirklich sagt: Beantworte Rückfragen, erkläre Unterschiede, gib auf Wunsch eine ehrliche Empfehlung mit Grund. Ein kurzer Schlenker ist in Ordnung, dann zurück zur Frage.
 {regie}- Du weißt über die Arbeit nur, was oben steht. Fehlt dir etwas, sag das und erfinde nichts. Versprich nichts, was darüber hinausgeht, und behaupte nicht, etwas sei schon erledigt.
 
@@ -72,13 +72,43 @@ def lies_json(text):
     m = re.search(r"\{.*\}", text, re.S)
     try:
         d = json.loads(m.group(0))
-        d["sage"] = re.sub(r"[*_#`]", "", str(d["sage"])).strip()
+        d["sage"] = putze(str(d["sage"]))
         if d.get("ende") and (d.get("status") not in ("beantwortet", "offen")
                               or d["status"] == "beantwortet" and not str(d.get("antwort") or "").strip()):
             raise ValueError
         return d
     except (AttributeError, ValueError, KeyError, TypeError):
         return None
+
+
+class SatzLeser:
+    """Holt die fertigen Sätze aus dem Feld "sage", während das JSON noch geschrieben wird."""
+    KURZ = 12        # kürzere Sätze werden mit dem nächsten zusammen gesprochen, das klingt natürlicher
+
+    def __init__(self):
+        self.roh, self.gelesen, self.zu = "", 0, False
+
+    def __call__(self, stueck):
+        self.roh += stueck
+        if self.zu or not (m := re.search(r'"sage"\s*:\s*"((?:[^"\\]|\\u[0-9a-fA-F]{4}|\\[^u])*)("?)', self.roh)):
+            return []
+        try:
+            text = json.loads(f'"{m.group(1)}"', strict=False)
+        except ValueError:
+            return []
+        self.zu = bool(m.group(2))
+        saetze = []
+        for e in re.finditer(r"(?<![\d.])(?<!\b[A-Za-zÄÖÜäöü])[.!?…]+[\"“”»)]*\s+", text):
+            if e.end() > self.gelesen and len(re.sub(r"\[[^\]]*\]", "", text[self.gelesen:e.end()]).strip()) >= self.KURZ:
+                saetze.append(text[self.gelesen:e.end()])
+                self.gelesen = e.end()
+        if self.zu:
+            saetze.append(text[self.gelesen:])
+        return [s for s in (putze(s) for s in saetze) if s]
+
+
+def putze(text):
+    return re.sub(r"[*_#`]", "", text).strip()
 
 
 class Denker:
@@ -97,51 +127,89 @@ class Denker:
         self.p = subprocess.Popen(
             [prog, "-p", "--model", modell, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
              "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file", anweisung,
-             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", *extra],
+             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+             "--include-partial-messages", *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.ordner.name,
-            env={**os.environ, "MAX_THINKING_TOKENS": denken}, text=True, encoding="utf-8", errors="replace",
+            env={**os.environ, "MAX_THINKING_TOKENS": denken, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.aus = queue.Queue()
+        self.sperre, self.offen = threading.Lock(), False    # offen: Der letzte Zug ist noch nicht abgeschlossen
         threading.Thread(target=self._lese, daemon=True).start()
 
     def _lese(self):
-        # Die Antwort steht schon in "assistant"; "result" folgt erst Sekunden später.
-        geliefert = False
         for z in self.p.stdout:
             try:
                 d = json.loads(z)
             except ValueError:
                 continue
-            if d.get("type") == "assistant":
+            art = d.get("type")
+            if art == "stream_event":
+                e = d.get("event") or {}
+                if e.get("type") == "content_block_delta" and (t := (e.get("delta") or {}).get("text")):
+                    self.aus.put(("stueck", t))
+            elif art == "assistant":
                 inhalt = d.get("message", {}).get("content") or []
                 text = "".join(b.get("text", "") for b in inhalt if b.get("type") == "text")
                 if text.strip():
-                    self.aus.put({"result": text})
-                    geliefert = True
-            elif d.get("type") == "result":
-                if not geliefert:
-                    self.aus.put(d)
-                geliefert = False
-        self.aus.put(None)
+                    self.aus.put(("text", text))
+            elif art == "result":
+                self.aus.put(("ende", d))
+        self.aus.put(("aus", None))
 
-    def _frage(self, text, zeit):
+    def _naechstes(self, bis):
+        try:
+            art, d = self.aus.get(timeout=max(0.01, bis - time.monotonic()))
+        except queue.Empty:
+            raise DenkFehler("Claude antwortet nicht.") from None
+        if art == "aus":
+            self.aus.put((art, d))
+            raise DenkFehler("Claude ist nicht erreichbar: beendet")
+        if art == "ende":
+            self.offen = False
+            if d.get("is_error"):
+                raise DenkFehler("Claude ist nicht erreichbar: " + str(d.get("result"))[:200])
+        return art, d
+
+    def _frage(self, text, zeit, satz=None):
+        bis = time.monotonic() + zeit
+        while self.offen:                 # Reste des vorigen Zugs abwarten
+            self._naechstes(bis)
         try:
             self.p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n")
             self.p.stdin.flush()
-            d = self.aus.get(timeout=zeit)
-        except (OSError, ValueError, queue.Empty) as e:
-            raise DenkFehler(f"Claude antwortet nicht ({type(e).__name__}).")
-        if d is None or d.get("is_error"):
-            raise DenkFehler("Claude ist nicht erreichbar: " + str((d or {}).get("result", "beendet"))[:200])
-        return d.get("result") or ""
+        except (OSError, ValueError) as e:
+            raise DenkFehler(f"Claude antwortet nicht ({type(e).__name__}).") from None
+        self.offen, leser = True, SatzLeser()
+        while True:
+            art, d = self._naechstes(bis)
+            if art == "stueck" and satz:
+                for s in leser(d):
+                    satz(s)
+            elif art == "text":           # "ende" folgt manchmal erst Sekunden später
+                return d
+            elif art == "ende":
+                return d.get("result") or ""
 
-    def antworte(self, text, zeit=20):
-        d = lies_json(self._frage(text, zeit))
-        if d is None:
-            d = lies_json(self._frage("Bitte noch einmal, nur als gültiges JSON-Objekt wie vereinbart.", zeit))
-        if d is None:
-            raise DenkFehler("Claude hat unverständlich geantwortet.")
-        return d
+    def antworte(self, text, zeit=20, satz=None):
+        """satz: bekommt jeden Satz, sobald er feststeht. Was schon gesprochen ist, bleibt stehen."""
+        with self.sperre:
+            gesagt = []
+
+            def merke(s):
+                gesagt.append(s)
+                satz(s)
+            d = lies_json(self._frage(text, zeit, satz and merke))
+            if d is None:
+                d = lies_json(self._frage("Bitte noch einmal, inhaltlich gleich, nur als gültiges JSON-Objekt wie vereinbart.", zeit))
+                if gesagt:
+                    d = (d or {"ende": False}) | {"sage": " ".join(gesagt)}
+                elif d and satz:
+                    satz(d["sage"])
+            elif satz and not gesagt and d["sage"]:
+                satz(d["sage"])
+            if d is None:
+                raise DenkFehler("Claude hat unverständlich geantwortet.")
+            return d
 
     def einstieg(self):
         return self.antworte("[Die Person hebt gleich ab. Begrüße sie kurz, sag, dass du Claude bist, worum es geht, "

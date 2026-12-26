@@ -16,6 +16,9 @@ needs a decision while you are away. Windows, spoken language is German.*
 - Claude führt ein freies Gespräch: Es beantwortet Rückfragen, gibt
   Empfehlungen und lässt sich unterbrechen.
 - HD-Ton (Opus, 48 kHz) statt Telefonqualität.
+- Kurze Wartezeiten: Claude versteht und denkt schon in deiner Sprechpause und
+  spricht den ersten Satz, während der Rest noch entsteht. Redest du doch weiter,
+  wartet es.
 - Fünf Frauenstimmen und eine Männerstimme, kostenlos und lokal. Wer will,
   verbindet stattdessen sein [ElevenLabs](#elevenlabs-stimmen-freiwillig)-Konto.
 - Zwei Arten zu reden: normal oder freche Baddie.
@@ -84,7 +87,9 @@ Stimmen noch natürlicher, und Claude kann zum Beispiel lachen oder seufzen.
 3. `einstellungen.bat` starten, **4 = ElevenLabs-Konto** wählen und den Schlüssel
    mit der rechten Maustaste einfügen.
 4. Stimme aus der Liste wählen oder eine Voice-ID aus der
-   [Voice Library](https://elevenlabs.io/app/voice-library) einfügen.
+   [Voice Library](https://elevenlabs.io/app/voice-library) einfügen. Stimmen aus
+   der Library gehen nur mit bezahltem Tarif. Kostenlos und frech ist zum Beispiel
+   Laura: `FGY2WhTYpPnrIDTdsKH5`.
 
 **Kosten:** Jeder gesprochene Satz von Claude verbraucht Credits. Beim Test
 kosteten 35 Zeichen 18 Credits (`eleven_v4_turbo`). Manche Stimmen gehen nur mit
@@ -110,6 +115,7 @@ ElevenLabs-Seite muss man ihn selbst löschen.
 | `ruhezeit` oder `zuhause` | Es ist nach 21 Uhr, oder `/zuhause` ist aktiv. `/unterwegs` eingeben. |
 | Claude klingt starr und einfach (`gehirn: false`) | Claude Code fehlt auf dem PC oder ist nicht angemeldet. |
 | Ton klingt dumpf (`tonqualitaet: Telefon`) | In Linphone unter den Audio-Codecs **opus** einschalten. |
+| Claude antwortet langsam | `wartezeiten_sekunden` im Ergebnis zeigt die Zeit vom Ende deiner Worte bis zum ersten Ton, üblich sind 2 bis 3. Mehr liegt meist an einem ausgelasteten PC. `"modell": "base"` versteht schneller, aber ungenauer. |
 | Ton hakt | `paketverlust_prozent` im Ergebnis ansehen. Über 3 liegt es meist am WLAN oder Mobilfunk. |
 | Claude versteht falsch | In `config.json` `"modell": "medium"` eintragen (genauer, aber langsamer). |
 | ElevenLabs: „fehlt das Recht“ | Das Recht beim Schlüssel nachtragen. |

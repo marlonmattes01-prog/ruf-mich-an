@@ -2,6 +2,7 @@ import datetime
 import json
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -306,3 +307,55 @@ def test_mit_gehirn(server, tmp_path, monkeypatch, ziel):
                         "Der Kopfbereich ist dunkelblau, ein blauer Knopf geht darin unter.", trotzdem=True)
     print(json.dumps(erg, ensure_ascii=False, indent=1))
     assert erg["gehirn"] and erg["status"] == "beantwortet" and "grün" in erg["antwort"].lower()
+
+
+def test_saetze_kommen_einzeln():
+    def lies(roh, n):
+        l = denker.SatzLeser()
+        return [s for i in range(0, len(roh), n) for s in l(roh[i:i + n])]
+    for text, soll in (
+            ('Na du! Klar, ich würde "Grün" nehmen. Das geht z. B. am 3. Tag. Passt das?',
+             ['Na du! Klar, ich würde "Grün" nehmen.', "Das geht z. B. am 3. Tag.", "Passt das?"]),
+            ("Alles klar.", ["Alles klar."]), ("[laughs] Süß. Und überhaupt, warum?\nSag an!", ["[laughs] Süß. Und überhaupt, warum?", "Sag an!"])):
+        for ascii_ in (True, False):
+            for n in (1, 7, 500):
+                assert lies(json.dumps({"sage": text, "ende": False}, ensure_ascii=ascii_), n) == soll
+
+
+def test_weiterreden_verwirft_den_entwurf(monkeypatch):
+    """Claude denkt schon in der Pause; redet die Person weiter, zählt nur die ganze Aussage."""
+    monkeypatch.setattr(sprache, "sprich_stuecke", lambda t: iter([np.ones(960, np.int16)]))
+    rng = np.random.default_rng(3)
+    laut, leise = (lambda s: rng.normal(0, 3000, int(16000 * s))), (lambda s: rng.normal(0, 40, int(16000 * s)))
+    ton = np.concatenate([leise(.3), laut(.8), leise(.5), laut(.8), leise(4)]).astype(np.int16)
+
+    class M:
+        letztes_paket, tasten, gesprochen = float("inf"), __import__("queue").Queue(), 0
+        t0, n = time.monotonic(), 0
+        def hole_audio(self):
+            a, self.n = self.n, min(len(ton), int((time.monotonic() - self.t0) * 16000))
+            return ton[a:self.n]
+    class A: beendet = threading.Event()
+    class E:
+        def text(self, x): return f"{len(x) / 16000:.1f} Sekunden"
+    class K:
+        fragen = []
+        def antworte(self, t, satz):
+            self.fragen.append(t); satz("Ja."); return {"sage": "Ja.", "ende": False}
+    zuege = []
+    g = anruf.Gespraech(A(), M(), E(), tts=lambda t: None)
+    def starte(x):
+        zuege.append(anruf.Zug(K(), E(), x)); return zuege[-1]
+    taste, zug = g.hoere(starte=starte)
+    assert taste is None and len(zuege) == 2 and zug is zuege[1] and zuege[0].weg.is_set() and not zug.weg.is_set()
+    assert float(zug.text.split()[0]) > 2.3 and not zug.ton.empty()
+
+
+def test_eleven_faellt_mitten_im_gespraech_aus(monkeypatch):
+    def kaputt(*a):
+        raise sprache.eleven.ElevenFehler("guthaben", "leer")
+        yield
+    monkeypatch.setattr(sprache, "_eleven", ("k", "s", "eleven_v4_turbo"))
+    monkeypatch.setattr(sprache._leitung, "sprich", kaputt)
+    monkeypatch.setattr(sprache, "sprich_zu_pcm", lambda t: "ersatz")
+    assert list(sprache.sprich_stuecke("Hallo")) == ["ersatz"] and sprache.benutzt() == "lokal"

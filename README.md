@@ -21,11 +21,13 @@ needs a decision while you are away. Windows, spoken language is German.*
   wartet es.
 - Fünf Frauenstimmen und eine Männerstimme, kostenlos und lokal. Wer will,
   verbindet stattdessen sein [ElevenLabs](#elevenlabs-stimmen-freiwillig)-Konto.
+- Kennt auf Wunsch frühere Chats aus dem Projekt oder ausgewählten Ordnern
+  ("Welche Datenbank hatten wir genommen?").
 - Zwei Arten zu reden: normal oder freche Baddie.
 - Antworten geht gesprochen oder per Zifferntaste.
 - `/unterwegs` erlaubt Anrufe, `/zuhause` schaltet sie ab (Grundeinstellung).
 - Zwischen 21 und 8 Uhr klingelt es nicht.
-- Die Spracherkennung (Whisper) läuft auf dem eigenen PC.
+- Die Spracherkennung (Parakeet, ersatzweise Whisper) läuft auf dem eigenen PC.
 
 ## Voraussetzungen
 
@@ -66,7 +68,8 @@ Zugangsdaten und Einstellungen bleiben erhalten.
 ## Einstellungen ändern
 
 `einstellungen.bat` im Benutzerordner unter `ClaudeAnruf` öffnet ein Menü für
-Testanruf, Stimme, Art zu reden, ElevenLabs und Linphone-Zugangsdaten.
+Testanruf, Stimme, Art zu reden, ElevenLabs, Linphone-Zugangsdaten und das
+Lesen von Chats.
 
 ## ElevenLabs-Stimmen (freiwillig)
 
@@ -107,6 +110,32 @@ ElevenLabs-Seite muss man ihn selbst löschen.
 | `eleven_flash_v2_5` | am schnellsten, etwas schlichter |
 | `eleven_v4` | beste Qualität, längere Denkpausen, etwa doppelte Kosten |
 
+## Chats lesen (freiwillig)
+
+Wer es erlaubt, kann am Telefon nach früherer Arbeit fragen, zum Beispiel
+"Welche Datenbank hatten wir genommen und warum?". Claude kennt dann den letzten
+Stand der neuesten Chats und durchsucht den Rest auf Nachfrage.
+
+Die Einrichtung fragt danach. Später ändern: `einstellungen.bat`, **6 = Chats
+lesen**.
+
+| Auswahl | Was Claude liest |
+|---|---|
+| 1 | nichts |
+| 2 | nur das Projekt, aus dem es anruft |
+| 3 | zusätzlich ausgewählte Ordner, per Nummer aus der Liste oder als Pfad, jeweils mit Unterordnern |
+
+Für einen einzelnen Anruf geht auch `anruf.py --projekt "C:\Pfad\zum\Projekt"`
+oder `projekt` in der JSON-Datei. Dafür muss das Lesen erlaubt sein.
+
+- Gelesen werden nur Chats von Claude Code auf diesem PC (`~/.claude/projects`),
+  ohne Programmausgaben. Chats aus der Cloud oder von claude.ai sind nicht dabei.
+- Je Projekt zählen die 40 neuesten Chats, insgesamt höchstens 100.
+- Was wie ein Passwort oder Schlüssel aussieht, wird vorher entfernt. Das
+  erkennt aber nicht jede Schreibweise.
+- Die Auszüge gehen an Claude, das Gesprochene bei ElevenLabs-Stimmen auch
+  dorthin.
+
 ## Hilfe bei Problemen
 
 | Problem | Lösung |
@@ -115,9 +144,9 @@ ElevenLabs-Seite muss man ihn selbst löschen.
 | `ruhezeit` oder `zuhause` | Es ist nach 21 Uhr, oder `/zuhause` ist aktiv. `/unterwegs` eingeben. |
 | Claude klingt starr und einfach (`gehirn: false`) | Claude Code fehlt auf dem PC oder ist nicht angemeldet. |
 | Ton klingt dumpf (`tonqualitaet: Telefon`) | In Linphone unter den Audio-Codecs **opus** einschalten. |
-| Claude antwortet langsam | `wartezeiten_sekunden` im Ergebnis zeigt die Zeit vom Ende deiner Worte bis zum ersten Ton, üblich sind 2 bis 3. Mehr liegt meist an einem ausgelasteten PC. `"modell": "base"` versteht schneller, aber ungenauer. |
+| Claude antwortet langsam | `wartezeiten_sekunden` im Ergebnis zeigt die Zeit vom Ende deiner Worte bis zum ersten Ton, üblich sind 1 bis 2. Mehr liegt meist an einem ausgelasteten PC oder am Internet. |
 | Ton hakt | `paketverlust_prozent` im Ergebnis ansehen. Über 3 liegt es meist am WLAN oder Mobilfunk. |
-| Claude versteht falsch | In `config.json` `"modell": "medium"` eintragen (genauer, aber langsamer). |
+| Claude versteht falsch | In `config.json` `"modell": "medium"` eintragen (Whisper statt Parakeet, deutlich langsamer). |
 | ElevenLabs: „fehlt das Recht“ | Das Recht beim Schlüssel nachtragen. |
 
 ## Sicherheit und Datenschutz
@@ -145,10 +174,12 @@ Sie stehen in `%USERPROFILE%\.claude-anruf\config.json`:
 |---|---|
 | `ruhe_von`, `ruhe_bis` | Ruhezeit in vollen Stunden |
 | `klingeldauer` | Sekunden, bis aufgegeben wird |
-| `modell` | Whisper-Modell, zum Beispiel `small` oder `medium` (genauer, langsamer) |
+| `modell` | `schnell` (Parakeet) oder ein Whisper-Modell wie `medium` (langsamer) |
 | `art` | `normal` oder `baddie` |
 | `stimme` | `F1` bis `F5` oder `thorsten` |
 | `elevenlabs` | `aktiv`, `stimme` (Voice-ID), `name` und `modell` |
+| `chats` | Chats lesen, `true` oder `false` (Standard) |
+| `chat_ordner` | Liste weiterer Projektordner, deren Chats gelesen werden |
 | `gehirn_modell` | Claude-Modell am Telefon, zum Beispiel `sonnet` oder `haiku` |
 
 Stand anzeigen: `anruf.py --modus status`
@@ -170,6 +201,7 @@ pytest programm/tests
 | `sip.py` | Verbindungsaufbau (SIP über TLS) |
 | `medien.py` | verschlüsselter HD-Ton, Tasten |
 | `sprache.py` | Stimmen und Spracherkennung |
+| `gedaechtnis.py` | liest die erlaubten Chats |
 | `elevenlabs_stimme.py` | Stimmen von ElevenLabs |
 | `einrichten.py` | Einrichtung und Einstellungsmenü |
 | `denker.py` | Claude als Gesprächspartner |

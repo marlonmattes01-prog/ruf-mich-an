@@ -264,8 +264,22 @@ def _kurzes_fenster(an):
     return True
 
 
+SCHNELL = "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+
+
 class Erkenner:
-    def __init__(self, modell="small"):
+    """modell: "schnell" (Parakeet, etwa siebenmal so schnell) oder ein Whisper-Modell wie "small"."""
+
+    def __init__(self, modell="schnell"):
+        self.sperre, self.schnell = threading.Lock(), None
+        self.sicherheit = -9.0
+        if modell == "schnell":
+            try:
+                self.schnell = self._lade_schnell()
+                return
+            except Exception as e:
+                meldung(f"Die schnelle Spracherkennung geht nicht ({e}), es hört die gründliche zu.")
+                modell = "small"
         try:
             from faster_whisper import WhisperModel
             try:
@@ -274,7 +288,20 @@ class Erkenner:
                 self.m = WhisperModel(modell, device="cpu", compute_type="int8", cpu_threads=min(8, os.cpu_count() or 4))
         except Exception as e:
             raise SprachFehler(f"Spracherkennung nicht verfügbar: {e}")
-        self.sperre = threading.Lock()
+
+    @staticmethod
+    def _lade_schnell():
+        import sherpa_onnx
+        from huggingface_hub import hf_hub_download
+
+        def datei(name):
+            try:
+                return hf_hub_download(SCHNELL, name, local_files_only=True)
+            except Exception:
+                return hf_hub_download(SCHNELL, name)
+        return sherpa_onnx.OfflineRecognizer.from_transducer(
+            **{t: datei(f"{t}.int8.onnx") for t in ("encoder", "decoder", "joiner")}, tokens=datei("tokens.txt"),
+            num_threads=min(4, os.cpu_count() or 4), model_type="nemo_transducer")
 
     def text(self, pcm, hinweis=""):
         x = pcm.astype(np.float32) / 32768
@@ -282,6 +309,13 @@ class Erkenner:
         if spitze > 0.005:
             x *= 0.8 / spitze
         with self.sperre:
+            if self.schnell:
+                s = self.schnell.create_stream()
+                s.accept_waveform(RATE, x)
+                self.schnell.decode_stream(s)
+                text = s.result.text.strip()
+                self.sicherheit = -0.1 if text else -9.0
+                return text
             if 1.3 * RATE < _gesprochen(x) and len(x) < 12 * RATE and _kurzes_fenster(True):
                 try:
                     text, sicher = self._erkenne(x, hinweis)

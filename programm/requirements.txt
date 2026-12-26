@@ -5,4 +5,5 @@ keyring
 faster-whisper>=1.1
 piper-tts
 supertonic>=1.3
+sherpa-onnx
 av

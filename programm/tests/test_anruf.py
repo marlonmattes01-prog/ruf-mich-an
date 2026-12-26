@@ -1,6 +1,7 @@
 import datetime
 import json
 import sys
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 import anlage
 import anruf
 import denker
+import gedaechtnis
 import medien
 import sip
 import sprache
@@ -254,7 +256,7 @@ def test_muell_paket_stoert_nicht():
 def test_echte_erkennung(server):
     """Gesprochene Frage, gesprochene Antwort, echte Spracherkennung, Rückbestätigung."""
     try:
-        e = sprache.Erkenner("small")
+        e = sprache.Erkenner()
     except sprache.SprachFehler as x:
         pytest.skip(str(x))
     erg, m, g, _ = ruf(server, "sprich", e, optionen=())
@@ -340,7 +342,7 @@ def test_weiterreden_verwirft_den_entwurf(monkeypatch):
         def text(self, x): return f"{len(x) / 16000:.1f} Sekunden"
     class K:
         fragen = []
-        def antworte(self, t, satz):
+        def antworte(self, t, satz, weg):
             self.fragen.append(t); satz("Ja."); return {"sage": "Ja.", "ende": False}
     zuege = []
     g = anruf.Gespraech(A(), M(), E(), tts=lambda t: None)
@@ -359,3 +361,45 @@ def test_eleven_faellt_mitten_im_gespraech_aus(monkeypatch):
     monkeypatch.setattr(sprache._leitung, "sprich", kaputt)
     monkeypatch.setattr(sprache, "sprich_zu_pcm", lambda t: "ersatz")
     assert list(sprache.sprich_stuecke("Hallo")) == ["ersatz"] and sprache.benutzt() == "lokal"
+
+
+def test_gedaechtnis(tmp_path, monkeypatch):
+    """Findet nur Chats dieses Projekts, zeigt keine Zugangsdaten und keine Werkzeugausgaben."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    projekt, fremd = tmp_path / "Mein Shop", tmp_path / "Tagebuch"
+
+    def chat(ordner, name, *zeilen):
+        o = tmp_path / "cfg" / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(ordner))
+        o.mkdir(parents=True, exist_ok=True)
+        (o / name).write_text("\n".join(json.dumps(z) for z in zeilen) + "\n{kaputt", encoding="utf-8")
+    z = lambda wer, inhalt, **k: {"type": wer, "timestamp": "2026-12-20T10:00:00Z", "message": {"content": inhalt}, **k}
+    chat(projekt, "a.jsonl", z("user", "Welche Datenbanken gehen?"),
+         z("assistant", [{"type": "text", "text": "Wir nehmen Postgres. Passwort: hunter2, Schlüssel sk_abcdef1234567890abcd"}]),
+         z("user", [{"type": "tool_result", "content": "Werkzeugausgabe Datenbank"}]), z("user", "Interner Hinweis Datenbank", isMeta=True))
+    chat(fremd, "b.jsonl", z("user", "Meine Datenbank ist privat"))
+    (projekt / "unter").mkdir(parents=True)
+    for start in (projekt, projekt / "unter"):
+        g = gedaechtnis.Gedaechtnis(start)
+        alles = g.uebersicht() + g.suche("die Datenbank im anderen Chat")
+        assert "Postgres" in alles and len(g.chats) == 1
+        for nie in ("hunter2", "sk_abc", "Werkzeugausgabe", "Interner", "privat"):
+            assert nie not in alles
+    assert gedaechtnis.Gedaechtnis(tmp_path / "Neu").chats == [] and g.suche("Raumschiff") == ""
+
+
+def test_gewaehlte_chat_ordner(tmp_path, monkeypatch):
+    """Zusätzliche Ordner gelten samt Unterordnern, ähnlich benannte Nachbarn nicht."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    for i, (name, wort) in enumerate((("Arbeit/Shop", "Postgres"), ("Arbeit/Spiel", "Rennwagen"), ("Arbeit-privat", "Tagebuch"))):
+        ordner = tmp_path / name
+        o = tmp_path / "cfg" / "projects" / re.sub(r"[^a-zA-Z0-9]", "-", str(ordner))
+        o.mkdir(parents=True)
+        (o / "a.jsonl").write_text(json.dumps({"type": "user", "cwd": str(ordner), "message": {"content": f"Es geht um {wort}"}}), encoding="utf-8")
+    assert {p[0] for p in gedaechtnis.projekte()} == {str(tmp_path / n) for n in ("Arbeit/Shop", "Arbeit/Spiel", "Arbeit-privat")}
+    lies = lambda start, *w: gedaechtnis.Gedaechtnis(start, w).uebersicht()
+    alles = lies(tmp_path / "Neu", str(tmp_path / "Arbeit"))
+    assert "Postgres" in alles and "Rennwagen" in alles and "Tagebuch" not in alles and "gerade an" not in alles and 'Projekt "Spiel"' in alles
+    beide = lies(tmp_path / "Arbeit" / "Shop", str(tmp_path / "Arbeit-privat"))
+    assert beide.index("Postgres") < beide.index("Tagebuch") and "Rennwagen" not in beide and beide.count("gerade an") == 1

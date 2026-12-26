@@ -1,4 +1,5 @@
 """Einrichtung und Einstellungen: Zugangsdaten, Stimme, ElevenLabs, Testanruf."""
+import datetime
 import getpass
 import json
 import os
@@ -10,6 +11,7 @@ import wave
 
 import anruf
 import elevenlabs_stimme as eleven
+import gedaechtnis
 import sprache
 
 PROBE = "Hey, hier ist Claude. Kurze Frage: Soll der Knopf lieber blau oder grün werden?"
@@ -123,6 +125,53 @@ def art(cfg):
     speichere(cfg)
 
 
+def chats(cfg):
+    print("\n--- Chats lesen ---")
+    print("Wenn du es erlaubst, beantwortet Claude am Telefon Fragen zu früherer Arbeit, zum Beispiel")
+    print('"Welche Datenbank hatten wir genommen?". Dafür liest es deine Claude-Code-Chats auf diesem Computer.')
+    print("Auszüge gehen an Claude, mit ElevenLabs-Stimme das Gesprochene auch dorthin. Verändert wird nichts.")
+    print("  1 = nein\n  2 = nur das Projekt, aus dem Claude anruft\n  3 = zusätzlich Ordner, die du auswählst")
+    alt = "2" if "chats" not in cfg else "1" if not cfg["chats"] else "3" if cfg.get("chat_ordner") else "2"
+    w = frage(f"Was darf Claude lesen? (Enter = {alt}) ", {"1", "2", "3"}, alt)
+    ordner = waehle_ordner(cfg.get("chat_ordner") or []) if w == "3" else []
+    cfg["chats"], cfg["chat_ordner"] = w != "1", ordner
+    speichere(cfg)
+    print("Gespeichert: " + chats_stand(cfg) + ".")
+
+
+def chats_stand(cfg):
+    if not cfg.get("chats"):
+        return "aus"
+    n = len(cfg.get("chat_ordner") or [])
+    return "aktuelles Projekt" + (f" und {n} Ordner" if n else "")
+
+
+def waehle_ordner(bisher):
+    da = gedaechtnis.projekte()[:20]
+    print("\nIn diesen Ordnern hast du Chats:" if da else "\nIch habe auf diesem Computer noch keine Chats gefunden.")
+    for i, (pfad, zeit, n, _) in enumerate(da, 1):
+        print(f"  {i:2} = {pfad}  ({n} {'Chat' if n == 1 else 'Chats'}, zuletzt {datetime.date.fromtimestamp(zeit):%d.%m.%Y})")
+    if bisher:
+        print("Bisher ausgewählt: " + "; ".join(bisher))
+    print("Tipp Nummern mit Komma dazwischen, zum Beispiel 1,3. Oder füg einen Ordnerpfad ein, Unterordner gehören dann dazu.")
+    while True:
+        e = input("Welche Ordner? (Enter = " + ("so lassen" if bisher else "keine") + ") ").strip().strip('"')
+        if not e:
+            return bisher
+        if re.fullmatch(r"[\d\s,;]+", e):
+            nummern = [int(x) for x in re.findall(r"\d+", e)]
+            if all(1 <= x <= len(da) for x in nummern):
+                return list(dict.fromkeys(da[x - 1][0] for x in nummern))
+            print("  Diese Nummer gibt es nicht.")
+        elif os.path.isdir(os.path.expanduser(e)):
+            pfad = os.path.abspath(os.path.expanduser(e))
+            n = sum(x[2] for x in gedaechtnis.projekte() if gedaechtnis.liegt_in(x[0], pfad))
+            print(f"  Dort {'gibt es bisher keine Chats. Neue werden automatisch gelesen' if not n else f'gefunden: {n} Chats'}.")
+            return list(dict.fromkeys([*bisher, pfad]))
+        else:
+            print("  Diesen Ordner gibt es nicht. Kopier den Pfad am besten oben aus dem Explorer-Fenster.")
+
+
 def elevenlabs(cfg):
     """Verknüpft ein ElevenLabs-Konto. Gibt True zurück, wenn danach eine Stimme gewählt ist."""
     print("\n--- ElevenLabs verbinden ---")
@@ -215,9 +264,9 @@ def zeige_guthaben(schluessel):
 
 
 def lade_modelle(cfg):
-    print("\nIch lade die Spracherkennung und die Stimme (einmalig bis zu 1 GB) ...")
+    print("\nIch lade die Spracherkennung und die Stimme (einmalig bis zu 1,3 GB) ...")
     try:
-        erkenner = sprache.Erkenner(cfg.get("modell", "small"))
+        erkenner = sprache.Erkenner(cfg.get("modell", "schnell"))
         if cfg.get("stimme") == "thorsten":
             sprache.lade_stimme()
         else:
@@ -252,11 +301,12 @@ def menue(cfg):
         print("\n=== Einstellungen ===")
         print(f"  1 = Testanruf\n  2 = Stimme            (jetzt: {'ElevenLabs, ' + str(e.get('name')) if e.get('aktiv') else 'Nummer ' + str(sprache.STIMMEN.index(cfg['stimme']) + 1)})")
         print(f"  3 = Art zu reden      (jetzt: {'freche Baddie' if cfg.get('art') == 'baddie' else 'normal'})")
-        print(f"  4 = ElevenLabs-Konto  (jetzt: {'verbunden' if e else 'nicht verbunden'})\n  5 = Linphone-Zugangsdaten ändern\n  Enter = fertig")
-        w = frage("Was möchtest du tun? ", {"1", "2", "3", "4", "5", "0"}, "0")
+        print(f"  4 = ElevenLabs-Konto  (jetzt: {'verbunden' if e else 'nicht verbunden'})\n  5 = Linphone-Zugangsdaten ändern")
+        print(f"  6 = Chats lesen       (jetzt: {chats_stand(cfg)})\n  Enter = fertig")
+        w = frage("Was möchtest du tun? ", {"1", "2", "3", "4", "5", "6", "0"}, "0")
         if w == "0":
             return
-        {"1": testanruf, "2": stimme, "3": art, "4": elevenlabs, "5": linphone}[w](cfg)
+        {"1": testanruf, "2": stimme, "3": art, "4": elevenlabs, "5": linphone, "6": chats}[w](cfg)
 
 
 def main():
@@ -269,9 +319,18 @@ def main():
         print("Deine Linphone-Zugangsdaten sind gespeichert.")
         neu = False
     except anruf.AnrufFehler:
-        cfg = {"anzeigename": "Claude", "ruhe_von": 21, "ruhe_bis": 8, "klingeldauer": 60, "modell": "small"}
+        cfg = {"anzeigename": "Claude", "ruhe_von": 21, "ruhe_bis": 8, "klingeldauer": 60, "modell": "schnell"}
         linphone(cfg)
         neu = True
+    if cfg.get("modell") == "small":       # die Voreinstellung bis Version 1.1
+        cfg["modell"] = "schnell"
+        speichere(cfg)
+        print("\nIch lade die neue, schnellere Spracherkennung (einmalig etwa 670 MB) ...")
+        try:
+            sprache.Erkenner("schnell")
+            print("Fertig.")
+        except sprache.SprachFehler as e:
+            print(f"Das hat nicht geklappt: {e}")
     if "art" not in cfg:
         # Version 0.8 kannte die Stimmen schon, aber noch keine Auswahl der Art: dort war sie frech.
         if cfg.get("stimme") in sprache.STIMMEN[:5]:
@@ -281,6 +340,8 @@ def main():
         stimme(cfg)
         cfg.setdefault("stimme", sprache.STANDARD)
         speichere(cfg)
+    if "chats" not in cfg:
+        chats(cfg)
     from denker import finde_claude
     if finde_claude():
         print("\nClaude Code gefunden: Claude führt die Gespräche selbst.")

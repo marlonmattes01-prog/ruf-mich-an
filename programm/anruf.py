@@ -19,13 +19,14 @@ from pathlib import Path
 import numpy as np
 
 import denker
+import gedaechtnis
 import sprache
 from medien import FRAME, OPUS, RATE, Medien
 from sip import Anruf, AnrufFehler
 
 ORDNER = Path(os.environ.get("CLAUDE_ANRUF_ORDNER", Path.home() / ".claude-anruf"))
 DIENST = "ClaudeAnruf"
-VERSION = "1.1"
+VERSION = "1.2"
 
 
 def lade_config():
@@ -66,7 +67,7 @@ def setze_modus(modus):
 
 
 # -- Antworten verstehen ----------------------------------------------------
-JA = r"(ja|jo|jawohl|jep|genau|richtig|stimmt|passt|korrekt|okay|ok|klar|gerne)"
+JA = r"(ja|yeah|ya|jo|jawohl|jep|genau|richtig|stimmt|passt|korrekt|okay|ok|klar|gerne)"
 NEIN = r"(nein|nee|ne|nö|falsch|stimmt nicht|nicht richtig|das ist falsch|auf keinen fall)"
 FUELL = r"(das|ist|so|alles|sehr|bitte|danke|gut|es|auch|richtig|mach|leider|nicht|doch)"
 SPAETER = (r"((ich hab(e)?|hab(e)?) )?((jetzt|gerade|grad|leider) )*(keine zeit|nicht jetzt|jetzt nicht|gerade nicht)( (jetzt|gerade|leider))*"
@@ -162,7 +163,9 @@ class Zug:
             if self.weg.is_set() or not self.text or self.ohne_antwort(self.text):
                 return
             self.gefragt = True
-            self.d = self.kopf.antworte(self.vorsatz + self.text, satz=self._satz)
+            self.d = self.kopf.antworte(self.vorsatz + self.text, satz=self._satz, weg=self.weg.is_set)
+        except denker.Verworfen:
+            pass
         except Exception as e:
             self.fehler = e
         finally:
@@ -183,7 +186,7 @@ class Zug:
     def pause(self):
         """So lange muss es still sein, bevor Claude spricht."""
         t = self.text.strip().lower()
-        return 1.6 if t.endswith(("...", "…", ",")) or re.search(rf"\b{self.UNFERTIG}[.!?]?$", t) else 0.75
+        return 1.6 if t.endswith(("...", "…", ",")) or re.search(rf"\b{self.UNFERTIG}[.!?]?$", t) else 0.6
 
 
 class Gespraech:
@@ -342,7 +345,7 @@ class Gespraech:
                 if zug and letzter > stand + 5:       # redet doch weiter
                     zug.weg.set()
                     zug = None
-                if zug is None and (still > 0.25 or jetzt - beginn > hoechstens):
+                if zug is None and (still > 0.2 or jetzt - beginn > hoechstens):
                     zug, stand = starte(np.concatenate(teile[:letzter + 18])), letzter
                 if zug and zug.bereit() and still > zug.pause():
                     self.wort_ende = zeiten[letzter]
@@ -502,7 +505,7 @@ def einstieg_text(frage, kontext, menue, mit_erkennung):
     return t.strip()
 
 
-def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, protokoll=lambda s: None, erkenner=None):
+def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, protokoll=lambda s: None, erkenner=None, projekt=None):
     cfg = lade_config()
     if lies_modus() == "zuhause" and not trotzdem:
         raise AnrufFehler("zuhause", "Du bist zu Hause, deshalb wird im Chat gefragt statt angerufen.")
@@ -516,7 +519,7 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
     # Alles Langsame vor dem Klingeln vorbereiten.
     if erkenner is None:
         try:
-            erkenner = sprache.Erkenner(cfg.get("modell", "small"))
+            erkenner = sprache.Erkenner(cfg.get("modell", "schnell"))
         except sprache.SprachFehler as e:
             if not optionen:
                 raise AnrufFehler("fehler", str(e))
@@ -526,7 +529,8 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
     if erkenner and cfg.get("gehirn", True):
         try:
             kopf = denker.Denker(frage, kontext, hintergrund, optionen, cfg.get("gehirn_modell", "sonnet"),
-                                 cfg.get("art", "normal"), sprache.kann_regie())
+                                 cfg.get("art", "normal"), sprache.kann_regie(),
+                                 gedaechtnis.Gedaechtnis(projekt, cfg.get("chat_ordner") or ()) if cfg.get("chats") else None)
             begruessung = kopf.einstieg()
         except (denker.DenkFehler, OSError) as e:
             protokoll(f"{e} Es geht mit dem einfachen Ablauf weiter.")
@@ -581,7 +585,8 @@ def main():
     p.add_argument("--kontext", default="")
     p.add_argument("--hintergrund", default="", help="Zusatzwissen für Rückfragen, wird nicht vorgelesen")
     p.add_argument("--option", action="append", default=[])
-    p.add_argument("--datei", help="JSON-Datei mit frage, kontext, optionen (statt der Parameter)")
+    p.add_argument("--projekt", help="Projektordner, dessen Chats gelesen werden (sonst der aktuelle Ordner)")
+    p.add_argument("--datei", help="JSON-Datei mit frage, kontext, optionen, projekt (statt der Parameter)")
     p.add_argument("--trotzdem", action="store_true", help="auch zu Hause und in der Ruhezeit anrufen")
     p.add_argument("--modus", choices=["unterwegs", "zuhause", "status"], help="Anrufe erlauben, abschalten oder Stand anzeigen")
     p.add_argument("--protokoll", action="store_true", help="technische Meldungen anzeigen")
@@ -606,9 +611,10 @@ def main():
             d = json.loads(Path(x.datei).read_text(encoding="utf-8-sig"))
             x.frage, x.kontext, x.option = d["frage"], d.get("kontext", ""), d.get("optionen", [])
             x.hintergrund = d.get("hintergrund", "")
+            x.projekt = d.get("projekt") or x.projekt
         if not x.frage:
             raise AnrufFehler("fehler", "--frage oder --datei fehlt.")
-        erg = rufe_an(x.frage, x.kontext, x.option, x.hintergrund, x.trotzdem, log)
+        erg = rufe_an(x.frage, x.kontext, x.option, x.hintergrund, x.trotzdem, log, projekt=x.projekt)
     except Exception as e:
         if not isinstance(e, (AnrufFehler, sprache.SprachFehler)):
             traceback.print_exc()

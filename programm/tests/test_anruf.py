@@ -103,8 +103,10 @@ def test_reinvite_wie_linphone():
                "a=crypto:1 AEAD_AES_128_GCM inline:AAAA\r\na=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:" + "A" * 40 + "|2^31\r\n"
                "m=video 9078 RTP/SAVPF 98\r\n")
     s = a._sdp(sip.lies_sdp(angebot))
-    assert "RTP/SAVPF 0 " in s and "a=crypto:2 " in s and "m=video 0 " in s
-    assert a._uebernimm(angebot)
+    assert "RTP/SAVPF 96 97\r\n" in s and "opus/48000/2" in s and "a=crypto:2 " in s and "m=video 0 " in s
+    assert a._uebernimm(angebot) and (a.m.codec, a.m.pt, a.m.dtmf_pts) == ("opus", 96, {97})
+    # Ohne Opus geht es in Telefonqualität weiter.
+    assert a._uebernimm(angebot.replace("opus/48000/2", "speex/8000")) and a.m.codec == "pcma"
     a.m.sock.close()
 
 
@@ -187,10 +189,10 @@ def test_sprechpause_bei_laerm(rauschen):
     """Das Satzende muss auch bei Hintergrundlärm erkannt werden, der Lärm allein ist keine Sprache."""
     import wave
     rng = np.random.default_rng(1)
-    satz = sprache.sprich_zu_pcm("Ich möchte grün, aber mit weißer Schrift.").astype(float)
-    ton = np.concatenate([np.zeros(16000), satz, np.zeros(32000)]) + rng.normal(0, rauschen or 1, 48000 + len(satz))
-    rms = [float(np.sqrt(np.mean(ton[i:i + 160] ** 2))) for i in range(0, len(ton) - 160, 160)]
-    ende_satz = (16000 + len(satz)) // 160
+    satz = medien.umrechnen(sprache.sprich_zu_pcm("Ich möchte grün, aber mit weißer Schrift."), medien.AUS_RATE, medien.RATE)
+    ton = np.concatenate([np.zeros(32000), satz, np.zeros(64000)]) + rng.normal(0, rauschen or 1, 96000 + len(satz))
+    rms = [float(np.sqrt(np.mean(ton[i:i + 320] ** 2))) for i in range(0, len(ton) - 320, 320)]
+    ende_satz = (32000 + len(satz)) // 320
     vorher = [anruf.sprachgrenzen(rms[:i])[0] for i in range(1, 95)]
     assert not any(vorher)
     ja, letzter = anruf.sprachgrenzen(rms)
@@ -239,7 +241,7 @@ def test_modus(tmp_path, monkeypatch, capsys):
 def test_muell_paket_stoert_nicht():
     import socket, time
     m = medien.Medien()
-    m.setze_gegenstelle("127.0.0.1", 9, "A" * 40, 8, 101)
+    m.setze_gegenstelle("127.0.0.1", 9, "A" * 40, "pcma", 8, {101})
     m.start()
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"\x80\x08" + bytes(1600), ("127.0.0.1", m.port))
     time.sleep(0.4)
@@ -277,10 +279,10 @@ def test_ja_auf_den_letzten_worten():
         assert g.sage("x") is None
         return len(g.angefangen), g.unterbrochen
     leise = lambda n: rng.normal(0, 60, n).astype(np.int16)
-    ja = rng.normal(0, 3000, 2400).astype(np.int16)
-    assert lauf([leise(0), leise(800), leise(800), ja]) == (4000, False)
-    assert lauf([leise(0), leise(800), leise(4000)]) == (0, False)
-    assert lauf([leise(0), leise(800), ja[:320]]) == (0, False)
+    ja = rng.normal(0, 3000, 4800).astype(np.int16)
+    assert lauf([leise(0), leise(1600), leise(1600), ja]) == (8000, False)
+    assert lauf([leise(0), leise(1600), leise(8000)]) == (0, False)
+    assert lauf([leise(0), leise(1600), ja[:640]]) == (0, False)
 
 
 def test_echo_und_abschied():

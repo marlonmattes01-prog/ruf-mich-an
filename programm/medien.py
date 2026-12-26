@@ -1,4 +1,7 @@
-"""Sprachübertragung: verschlüsseltes RTP (SRTP) mit G.711-Audio und Tastentönen."""
+"""Sprachübertragung: verschlüsseltes RTP (SRTP) in HD (Opus, 48 kHz) und Tastentöne.
+
+Kann die Gegenseite kein Opus, wird G.711 in Telefonqualität benutzt.
+"""
 import base64
 import os
 import queue
@@ -6,12 +9,99 @@ import socket
 import struct
 import threading
 import time
+from fractions import Fraction
 
 import numpy as np
 import pylibsrtp
 
-RATE = 8000
-FRAME = 160  # 20 ms
+RATE = 16000        # Aufnahme vom Handy, passend für die Spracherkennung
+FRAME = RATE // 50  # 20 ms
+AUS_RATE = 48000    # Claudes Stimme
+AUS_FRAME = AUS_RATE // 50
+BITRATE = 64000
+
+try:
+    import av
+    OPUS = "libopus" in av.codecs_available
+except ImportError:
+    OPUS = False
+
+
+def umrechnen(x, von, nach):
+    """Ändert die Abtastrate einer ganzen Aufnahme ohne hörbare Verzerrung."""
+    x = np.asarray(x, dtype=float).reshape(-1)
+    n = round(len(x) * nach / von)
+    if von == nach or not len(x):
+        return x
+    if n < 2:
+        return np.zeros(0)
+    rand = min(len(x), von // 10)              # Rand gegen Überschwingen am Anfang und Ende
+    voll = np.concatenate([np.zeros(rand), x, np.zeros(rand)])
+    m = round(len(voll) * nach / von)
+    X = np.fft.rfft(voll)
+    Y = np.zeros(m // 2 + 1, complex)
+    k = min(len(X), len(Y))
+    grenze = min(von, nach) / 2
+    f = np.arange(k) * nach / m
+    Y[:k] = X[:k] * np.clip((grenze * 0.98 - f) / (grenze * 0.06), 0, 1)
+    y = np.fft.irfft(Y, m) * m / len(voll)
+    a = round(rand * nach / von)
+    return y[a:a + n]
+
+
+def _tiefpass(grenze, rate, laenge):
+    t = np.arange(laenge) - (laenge - 1) / 2
+    h = np.sinc(2 * grenze / rate * t) * np.blackman(laenge)
+    return h / h.sum()
+
+
+class Strom:
+    """Ändert die Abtastrate laufend, Block für Block (nur ganzzahlige Verhältnisse)."""
+
+    def __init__(self, von, nach):
+        self.rauf, self.runter = max(1, nach // von), max(1, von // nach)
+        faktor = max(self.rauf, self.runter)
+        self.h = _tiefpass(min(von, nach) * 0.45, max(von, nach), 40 * faktor + 1) * self.rauf
+        self.rest = np.zeros(len(self.h) - 1)
+
+    def __call__(self, pcm):
+        x = np.asarray(pcm, dtype=float)
+        if self.rauf > 1:
+            y = np.zeros(len(x) * self.rauf)
+            y[::self.rauf] = x
+            x = y
+        voll = np.concatenate([self.rest, x])
+        self.rest = voll[-(len(self.h) - 1):]
+        return np.clip(np.convolve(voll, self.h, "valid")[::self.runter], -32768, 32767).astype(np.int16)
+
+
+class OpusKodierer:
+    def __init__(self, bitrate=BITRATE):
+        c = av.CodecContext.create("libopus", "w")
+        c.sample_rate, c.layout, c.format, c.bit_rate = AUS_RATE, "mono", "s16", bitrate
+        c.options = {"application": "voip", "fec": "1", "packet_loss": "10", "frame_duration": "20", "vbr": "on"}
+        c.open()
+        self.c, self.pts = c, 0
+
+    def __call__(self, pcm):
+        f = av.AudioFrame.from_ndarray(np.ascontiguousarray(pcm.astype(np.int16))[None], format="s16", layout="mono")
+        f.sample_rate, f.pts, f.time_base = AUS_RATE, self.pts, Fraction(1, AUS_RATE)
+        self.pts += len(pcm)
+        return [bytes(p) for p in self.c.encode(f)]
+
+
+class OpusDekodierer:
+    def __init__(self):
+        self.d = av.CodecContext.create("libopus", "r")
+        self.d.sample_rate, self.d.layout = AUS_RATE, "mono"
+        self.um = Strom(AUS_RATE, RATE)
+
+    def __call__(self, daten):
+        try:
+            teile = [f.to_ndarray().reshape(-1) for f in self.d.decode(av.Packet(daten))]
+        except av.FFmpegError:
+            return np.zeros(0, np.int16)
+        return self.um(np.concatenate(teile)) if teile else np.zeros(0, np.int16)
 
 
 def _alaw_dekodiertabelle():
@@ -38,6 +128,7 @@ def _kodiertabelle(dek):
 
 
 DEKODIER = {8: _alaw_dekodiertabelle(), 0: _ulaw_dekodiertabelle()}
+STATISCH = {"pcma": 8, "pcmu": 0}
 KODIER = {pt: _kodiertabelle(t) for pt, t in DEKODIER.items()}
 
 
@@ -75,8 +166,9 @@ class Medien:
         self.schluessel = os.urandom(30)
         self.schluessel_b64 = base64.b64encode(self.schluessel).decode()
         self.ziel = None
-        self.pt = 8
-        self.dtmf_pt = 101
+        self.codec, self.pt = "pcma", 8
+        self.dtmf_pts = {101}
+        self.bitrate = BITRATE
         self._ein_key = None
         self._ein = None
         self._aus = _srtp(self.schluessel, pylibsrtp.Policy.SSRC_ANY_OUTBOUND)
@@ -90,8 +182,9 @@ class Medien:
         self.letztes_paket = None
         self.empfangen = 0
         self.verworfen = 0
-        self._seq_erste = self._seq_hoch = None
+        self.erwartet, self._seq, self._quelle = 0, 0, None
         self._threads = []
+        self._opus_ein, self._hoch = None, Strom(8000, RATE)
 
     def _stun(self, server):
         """Fragt die öffentliche Adresse dieses Anschlusses ab (RFC 5389)."""
@@ -123,7 +216,7 @@ class Medien:
             self.sock.settimeout(None)
         return None
 
-    def setze_gegenstelle(self, ip, port, key_b64, pt, dtmf_pt):
+    def setze_gegenstelle(self, ip, port, key_b64, codec, pt, dtmf_pts, bitrate=BITRATE):
         with self._lock:
             if self.ziel is None and port:
                 self.ziel = (socket.gethostbyname(ip), port)
@@ -131,7 +224,7 @@ class Medien:
             if key != self._ein_key:
                 self._ein_key = key
                 self._ein = _srtp(key, pylibsrtp.Policy.SSRC_ANY_INBOUND)
-            self.pt, self.dtmf_pt = pt, dtmf_pt
+            self.codec, self.pt, self.dtmf_pts, self.bitrate = codec, pt, set(dtmf_pts), bitrate
 
     def start(self):
         self.sock.settimeout(0.2)
@@ -151,7 +244,8 @@ class Medien:
         seq = int.from_bytes(os.urandom(2), "big") >> 1
         ts = int.from_bytes(os.urandom(4), "big") >> 1
         ssrc = int.from_bytes(os.urandom(4), "big")
-        stille = np.zeros(FRAME, np.int16)
+        stille = np.zeros(AUS_FRAME, np.int16)
+        opus, auf_telefon = None, Strom(AUS_RATE, 8000)
         naechste, erstes = time.perf_counter(), True
         while not self.stopp.is_set():
             try:
@@ -159,14 +253,22 @@ class Medien:
             except queue.Empty:
                 frame = stille
                 self._offen.clear()
-            kopf = struct.pack("!BBHII", 0x80, self.pt | (0x80 if erstes else 0), seq, ts, ssrc)
-            erstes = False
-            try:
-                self.sock.sendto(self._aus.protect(kopf + kodiere(frame, self.pt)), self.ziel)
-            except OSError:
-                pass
-            seq, ts = (seq + 1) & 0xFFFF, (ts + FRAME) & 0xFFFFFFFF
-            naechste += FRAME / RATE
+            codec, pt = self.codec, self.pt
+            if codec == "opus":
+                opus = opus or OpusKodierer(self.bitrate)
+                pakete, schritt = opus(frame), AUS_FRAME
+            else:
+                pakete, schritt = [kodiere(auf_telefon(frame), STATISCH[codec])], 160
+            for nutz in pakete:
+                kopf = struct.pack("!BBHII", 0x80, pt | (0x80 if erstes else 0), seq, ts, ssrc)
+                erstes = False
+                try:
+                    self.sock.sendto(self._aus.protect(kopf + nutz), self.ziel)
+                except OSError:
+                    pass
+                seq = (seq + 1) & 0xFFFF
+            ts = (ts + schritt) & 0xFFFFFFFF
+            naechste += 0.02
             pause = naechste - time.perf_counter()
             if pause > 0:
                 time.sleep(pause)
@@ -199,39 +301,43 @@ class Medien:
 
     def _verarbeite(self, p):
         self.letztes_paket = time.monotonic()
-        seq, ts = struct.unpack("!HI", p[2:8])
-        if self._seq_hoch is None:
-            self._seq_erste = self._seq_hoch = seq
+        seq, ts, quelle = struct.unpack("!HII", p[2:12])
+        d = (seq - self._seq) & 0xFFFF if quelle == self._quelle else None
+        if d is None or 1000 < d < 0xFFFF - 1000:   # neuer Tonstrom, zum Beispiel nach einem Netzwechsel
+            self.erwartet += 1
+        elif 0 < d <= 1000:
+            self.erwartet += d
         else:
-            d = (seq - self._seq_hoch) & 0xFFFF
-            if d < 0x8000:
-                self._seq_hoch += d
+            return            # doppelt oder zu spät: würde den Ton nur stören
+        self._seq, self._quelle = seq, quelle
         self.empfangen += 1
         i = 12 + 4 * (p[0] & 0x0F)
         if p[0] & 0x10:
             i += 4 + 4 * struct.unpack("!H", p[i + 2:i + 4])[0]
         nutz = p[i:len(p) - p[-1]] if p[0] & 0x20 else p[i:]
         pt = p[1] & 0x7F
-        if pt == self.dtmf_pt and len(nutz) >= 4:
+        if pt in self.dtmf_pts and len(nutz) >= 4:
             if ts != self._taste_ts and nutz[0] < 12:
                 self._taste_ts = ts
                 self.tasten.put("0123456789*#"[nutz[0]])
-        elif pt in DEKODIER and nutz:
+        elif nutz and (pt in DEKODIER or self.codec == "opus" and pt == self.pt):
+            if pt in DEKODIER:
+                x = self._hoch(dekodiere(nutz, pt))
+            else:
+                self._opus_ein = self._opus_ein or OpusDekodierer()
+                x = self._opus_ein(nutz)
             with self._lock:
-                self._puffer.append(dekodiere(nutz, pt))
+                self._puffer.append(x)
 
     def verlust(self):
-        """Anteil verlorener Pakete auf dem Weg vom Handy zum PC (0..1)."""
-        if self._seq_hoch is None:
-            return None
-        erwartet = self._seq_hoch - self._seq_erste + 1
-        return max(0.0, 1 - self.empfangen / erwartet)
+        """Anteil verlorener Pakete auf dem Weg vom Handy zum Computer (0..1)."""
+        return max(0.0, 1 - self.empfangen / self.erwartet) if self.erwartet else None
 
     def spreche(self, pcm):
         self._offen.set()
-        pcm = np.concatenate([pcm, np.zeros(-len(pcm) % FRAME, np.int16)])
-        for i in range(0, len(pcm), FRAME):
-            self._frames.put(pcm[i:i + FRAME])
+        pcm = np.concatenate([pcm, np.zeros(-len(pcm) % AUS_FRAME, np.int16)])
+        for i in range(0, len(pcm), AUS_FRAME):
+            self._frames.put(pcm[i:i + AUS_FRAME])
 
     def spricht(self):
         return self._offen.is_set() or not self._frames.empty()

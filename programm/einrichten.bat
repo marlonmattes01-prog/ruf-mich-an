@@ -9,7 +9,7 @@ if not exist "%~dp0einrichten.py" (
 )
 if /i "%~dp0"=="%ZIEL%\" goto kopiert
 if not exist "%ZIEL%" mkdir "%ZIEL%" || goto fehler
-for %%F in (anruf.py sip.py medien.py sprache.py denker.py einrichten.py requirements.txt einrichten.bat) do copy /y "%~dp0%%F" "%ZIEL%\" >nul || goto fehler
+for %%F in (anruf.py sip.py medien.py sprache.py denker.py elevenlabs_stimme.py einrichten.py requirements.txt einrichten.bat einstellungen.bat) do copy /y "%~dp0%%F" "%ZIEL%\" >nul || goto fehler
 :kopiert
 cd /d "%ZIEL%" || goto fehler
 set "PY="
@@ -27,7 +27,7 @@ if not exist "%SystemRoot%\System32\msvcp140_1.dll" (
 )
 echo Benoetigte Teile werden geladen, das dauert ein paar Minuten ...
 ".venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r requirements.txt || goto fehler
-".venv\Scripts\python.exe" -c "import faster_whisper, piper_tts" || (
+".venv\Scripts\python.exe" -c "import faster_whisper, piper_tts, av" || (
   echo Bitte dieses Programm von Microsoft installieren und einrichten.bat erneut starten:
   echo https://aka.ms/vs/17/release/vc_redist.x64.exe
   goto fehler

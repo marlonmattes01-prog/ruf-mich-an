@@ -18,12 +18,12 @@ import numpy as np
 
 import denker
 import sprache
-from medien import RATE, Medien
+from medien import FRAME, OPUS, RATE, Medien
 from sip import Anruf, AnrufFehler
 
 ORDNER = Path(os.environ.get("CLAUDE_ANRUF_ORDNER", Path.home() / ".claude-anruf"))
 DIENST = "ClaudeAnruf"
-VERSION = "0.6"
+VERSION = "1.0"
 
 
 def lade_config():
@@ -124,16 +124,16 @@ def redet_dazwischen(pcm):
     x = pcm[-RATE * 6 // 10:]
     if len(x) < RATE * 6 // 10:
         return False
-    rms = np.sqrt(np.mean(x[:len(x) // 160 * 160].reshape(-1, 160).astype(np.float32) ** 2, axis=1))
+    rms = np.sqrt(np.mean(x[:len(x) // FRAME * FRAME].reshape(-1, FRAME).astype(np.float32) ** 2, axis=1))
     return float(np.mean(rms > 700)) > 0.75
 
 
 def kurz_gesprochen(pcm):
     """Mindestens 0,16 s deutlich laute Sprache."""
-    n = len(pcm) // 160
+    n = len(pcm) // FRAME
     if not n:
         return False
-    rms = np.sqrt(np.mean(pcm[:n * 160].reshape(-1, 160).astype(np.float32) ** 2, axis=1))
+    rms = np.sqrt(np.mean(pcm[:n * FRAME].reshape(-1, FRAME).astype(np.float32) ** 2, axis=1))
     return int(np.sum(rms > 700)) >= 8
 
 
@@ -169,7 +169,7 @@ class Gespraech:
         neue_tasten: Die Tasten bedeuten ab jetzt etwas anderes. Alte und versehentlich
         doppelte Tastendrücke werden deshalb verworfen.
         """
-        self.verlauf.append({"wer": "claude", "text": text})
+        self.verlauf.append({"wer": "claude", "text": sprache.ohne_regie(text)})
         pcm = self.tts(text) if pcm is None else pcm
         sperre = time.monotonic() + (1.2 if neue_tasten else 0)
         if neue_tasten:
@@ -263,7 +263,7 @@ class Gespraech:
             else:
                 # Nach dem Abschied kurz warten, falls noch ein Einwand kommt.
                 taste, text = self.verstehe(warte=2.5 if fertig else 10.0)
-            if text and self.unterbrechbar and ist_echo(text, gesagt):
+            if text and self.unterbrechbar and ist_echo(text, sprache.ohne_regie(gesagt)):
                 self.unterbrechbar = False   # Lautsprecher-Echo: nicht mehr unterbrechen lassen
                 self.verlauf.pop()
                 continue
@@ -373,6 +373,8 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
     if ist_ruhezeit(cfg) and not trotzdem:
         raise AnrufFehler("ruhezeit", "Es ist Ruhezeit, deshalb rufe ich nicht an.")
     passwort = lade_passwort(cfg)
+    sprache.meldung = protokoll
+    sprache.waehle(cfg, DIENST)
     if len(optionen) > 9:
         raise AnrufFehler("fehler", "Höchstens 9 Optionen.")
     # Alles Langsame vor dem Klingeln vorbereiten.
@@ -387,7 +389,8 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
     begruessung = einstieg_text(frage, kontext, menue_text(optionen), bool(erkenner))
     if erkenner and cfg.get("gehirn", True):
         try:
-            kopf = denker.Denker(frage, kontext, hintergrund, optionen, cfg.get("gehirn_modell", "sonnet"))
+            kopf = denker.Denker(frage, kontext, hintergrund, optionen, cfg.get("gehirn_modell", "sonnet"),
+                                 cfg.get("art", "normal"), sprache.kann_regie())
             begruessung = kopf.einstieg()
         except (denker.DenkFehler, OSError) as e:
             protokoll(f"{e} Es geht mit dem einfachen Ablauf weiter.")
@@ -427,7 +430,8 @@ def rufe_an(frage, kontext="", optionen=(), hintergrund="", trotzdem=False, prot
         if kopf:
             kopf.ende()
     v = m.verlust()
-    erg |= {"gehirn": bool(kopf), "verlauf": g.verlauf, "dauer_sekunden": round(time.monotonic() - beginn),
+    erg |= {"gehirn": bool(kopf), "stimme": sprache.benutzt(),
+            "tonqualitaet": "HD" if m.codec == "opus" else "Telefon", "verlauf": g.verlauf, "dauer_sekunden": round(time.monotonic() - beginn),
             "paketverlust_prozent": None if v is None else round(v * 100, 1)}
     return erg
 
@@ -455,7 +459,7 @@ def main():
                 stand["eingerichtet"] = True
             except Exception as e:
                 stand |= {"eingerichtet": False, "hinweis": str(e)}
-            stand |= {"version": VERSION, "claude_code_gefunden": bool(denker.finde_claude()),
+            stand |= {"version": VERSION, "claude_code_gefunden": bool(denker.finde_claude()), "hd_ton": OPUS,
                       "einstellungen": str(ORDNER / "config.json")}
         print(json.dumps(stand, ensure_ascii=False))
         return 0

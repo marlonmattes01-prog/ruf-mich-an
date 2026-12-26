@@ -11,6 +11,18 @@ import tempfile
 import threading
 import time
 
+ART = {
+    "normal": "warm und locker, wie eine kluge Kollegin am Telefon",
+    "baddie": ("als selbstbewusste, freche Baddie: cool, schlagfertig, ein bisschen flirty, mit trockenem Humor und klarer "
+               "eigener Meinung. Lockere Alltagssprache, gern mal ein \"na du\", \"Süßer Plan\" oder \"glaub mir\", aber höchstens "
+               "ein solcher Spruch pro Antwort und nie zweimal derselbe. Neckisch, nie anzüglich oder beleidigend. Die Frage "
+               "bleibt immer sofort verständlich, und bei ernsten Themen lässt du die Sprüche weg. Das Feld \"antwort\" "
+               "schreibst du immer sachlich"),
+}
+
+REGIE = ("- Deine Stimme versteht englische Regieanweisungen in eckigen Klammern direkt vor den Worten, etwa [laughs softly], "
+         "[playful] oder [sighs]. Nutze höchstens eine pro Antwort und nur, wenn sie wirklich passt. Nie im Feld \"antwort\".\n")
+
 ANWEISUNG = """Du bist Claude und telefonierst gerade mit der Person, für die du am Computer arbeitest. Du brauchst eine Entscheidung von ihr, um weiterarbeiten zu können.
 
 Deine Frage: {frage}
@@ -18,9 +30,9 @@ Vorgeschlagene Antworten: {optionen}
 Was du über die Arbeit weißt: {hintergrund}
 
 So sprichst du:
-- Deutsch, per Du, warm und locker, wie eine kluge Kollegin am Telefon. Meist ein bis zwei kurze Sätze. Kein Vorlesen von Menüs, keine Floskeln, keine Wiederholung der ganzen Frage, keine Emojis, Listen, Sonderzeichen oder Code.
+- Deutsch, per Du, {art}. Meist ein bis zwei kurze Sätze. Kein Vorlesen von Menüs, keine Floskeln, keine Wiederholung der ganzen Frage, keine Emojis, Listen, Sonderzeichen oder Code.
 - Geh auf das ein, was die Person wirklich sagt: Beantworte Rückfragen, erkläre Unterschiede, gib auf Wunsch eine ehrliche Empfehlung mit Grund. Ein kurzer Schlenker ist in Ordnung, dann zurück zur Frage.
-- Du weißt über die Arbeit nur, was oben steht. Fehlt dir etwas, sag das und erfinde nichts. Versprich nichts, was darüber hinausgeht, und behaupte nicht, etwas sei schon erledigt.
+{regie}- Du weißt über die Arbeit nur, was oben steht. Fehlt dir etwas, sag das und erfinde nichts. Versprich nichts, was darüber hinausgeht, und behaupte nicht, etwas sei schon erledigt.
 
 Was du bekommst, ist die Mitschrift einer Spracherkennung über Telefon. Sie verhört sich oft ("grünen" statt "grün", "Meisterschrift" statt "weißer Schrift"). Erschließe das Gemeinte aus dem Zusammenhang, ohne darüber zu reden. Ist es wirklich unklar oder klingt ein Satz abgebrochen, frag kurz und gezielt nach. [Taste N] heißt: Ziffer gedrückt, also Vorschlag Nummer N, oder 1 = ja und 2 = nein, wenn du gerade eine Ja-Nein-Frage gestellt hast. [Stille] heißt: Es kam nichts an.
 
@@ -70,7 +82,7 @@ def lies_json(text):
 
 
 class Denker:
-    def __init__(self, frage, kontext="", hintergrund="", optionen=(), modell="sonnet", extra=("--effort", "low"), denken="0"):
+    def __init__(self, frage, kontext="", hintergrund="", optionen=(), modell="sonnet", art="normal", regie=False, extra=("--effort", "low"), denken="0"):
         prog = finde_claude()
         if not prog:
             raise DenkFehler("Claude Code wurde auf diesem PC nicht gefunden.")
@@ -78,6 +90,7 @@ class Denker:
         anweisung = os.path.join(self.ordner.name, "anweisung.txt")
         with open(anweisung, "w", encoding="utf-8") as f:
             f.write(ANWEISUNG.format(
+                art=ART.get(art, ART["normal"]), regie=REGIE if regie else "",
                 frage=frage, optionen=", ".join(f"{i}: {o}" for i, o in enumerate(optionen, 1)) or "keine, freie Antwort",
                 hintergrund=" ".join(x for x in (kontext, hintergrund) if x) or "nichts weiter"))
         # Ohne Werkzeuge, Plugins und Projekteinstellungen: Am Telefon wird nur geredet.

@@ -8,7 +8,7 @@ import ssl
 import threading
 import time
 
-from medien import lokale_ip
+from medien import BITRATE, OPUS, lokale_ip
 
 KURZ = {"v": "via", "f": "from", "t": "to", "i": "call-id", "m": "contact",
         "l": "content-length", "c": "content-type"}
@@ -99,7 +99,7 @@ def lies_sdp(text):
             art, port, profil, *pts = w.split()
             bloecke.append({"zeile": w, "art": art, "port": int(port.split("/")[0]), "profil": profil,
                             "pts": [int(x) for x in pts if x.isdigit()], "ip": sitzung_ip,
-                            "crypto": [], "map": {}})
+                            "crypto": [], "map": {}, "fmtp": {}})
         elif t == "c":
             ip = w.split()[-1].split("/")[0]
             if bloecke:
@@ -113,6 +113,9 @@ def lies_sdp(text):
             elif w.startswith("rtpmap:"):
                 pt, name = w[7:].split(None, 1)
                 bloecke[-1]["map"][int(pt)] = name.lower()
+            elif w.startswith("fmtp:"):
+                pt, _, werte = w[5:].partition(" ")
+                bloecke[-1]["fmtp"][int(pt)] = werte
     return bloecke
 
 
@@ -231,19 +234,25 @@ class Anruf:
         kopf = ["v=0", f"o=claude 1 {self._sdp_v} IN IP4 {ip}", "s=Claude", f"c=IN IP4 {ip}", "t=0 0"]
         self._sdp_v += 1
 
-        def audio(profil, tag, pts, dtmf):
-            namen = {8: "PCMA/8000", 0: "PCMU/8000"}
-            return ([f"m=audio {port} {profil} {' '.join(map(str, pts + [dtmf]))}",
-                     f"a=crypto:{tag} {SUITE} inline:{self.m.schluessel_b64}"]
-                    + [f"a=rtpmap:{p} {namen[p]}" for p in pts]
-                    + [f"a=rtpmap:{dtmf} telephone-event/8000", f"a=fmtp:{dtmf} 0-15", "a=ptime:20", "a=sendrecv"])
+        def audio(profil, tag, codecs, dtmf):
+            namen = {"opus": "opus/48000/2", "pcma": "PCMA/8000", "pcmu": "PCMU/8000"}
+            z = [f"m=audio {port} {profil} {' '.join(str(p) for p in [*codecs.values(), *dtmf])}",
+                 f"a=crypto:{tag} {SUITE} inline:{self.m.schluessel_b64}"]
+            for c, p in codecs.items():
+                z.append(f"a=rtpmap:{p} {namen[c]}")
+                if c == "opus":
+                    z.append(f"a=fmtp:{p} minptime=10;useinbandfec=1;maxaveragebitrate={BITRATE}")
+            for p, takt in dtmf.items():
+                z += [f"a=rtpmap:{p} telephone-event/{takt}", f"a=fmtp:{p} 0-15"]
+            return z + ["a=ptime:20", "a=sendrecv"]
 
         if angebot is None:
-            return "\r\n".join(kopf + audio("RTP/SAVP", 1, [8, 0], 101)) + "\r\n"
+            codecs = ({"opus": 96} if OPUS else {}) | {"pcma": 8, "pcmu": 0}
+            return "\r\n".join(kopf + audio("RTP/SAVP", 1, codecs, ({102: 48000} if OPUS else {}) | {101: 8000})) + "\r\n"
         zeilen, fertig = kopf, False
         for b in angebot:
             if b["art"] == "audio" and not fertig and (w := self._waehle(b)):
-                zeilen += audio(b["profil"], w["tag"], [w["pt"]], w["dtmf"])
+                zeilen += audio(b["profil"], w["tag"], {w["codec"]: w["pt"]}, w["dtmf"])
                 fertig = True
             else:
                 teile = b["zeile"].split()
@@ -254,16 +263,25 @@ class Anruf:
     @staticmethod
     def _waehle(b):
         crypto = next((c for c in b["crypto"] if c[1] == SUITE), None)
-        pt = next((p for p in b["pts"] if p in (8, 0)), None)
-        if not crypto or pt is None or not b["port"]:
+        name = lambda p: b["map"].get(p, {8: "pcma/8000", 0: "pcmu/8000"}.get(p, ""))
+        codec = pt = None
+        for c, anfang in (("opus", "opus/48000"), ("pcma", "pcma/8000"), ("pcmu", "pcmu/8000")):
+            pt = next((p for p in b["pts"] if name(p).startswith(anfang)), None)
+            if pt is not None and (c != "opus" or OPUS):
+                codec = c
+                break
+        if not crypto or codec is None or not b["port"]:
             return None
-        dtmf = next((p for p in b["pts"] if b["map"].get(p, "").startswith("telephone-event/8000")), 101)
-        return {"tag": crypto[0], "key": crypto[2], "pt": pt, "dtmf": dtmf, "ip": b["ip"], "port": b["port"]}
+        dtmf = {p: int(name(p).split("/")[1]) for p in b["pts"] if name(p).startswith("telephone-event/")}
+        grenze = re.search(r"maxaveragebitrate=(\d+)", b["fmtp"].get(pt, ""))
+        return {"tag": crypto[0], "key": crypto[2], "codec": codec, "pt": pt, "dtmf": dtmf, "ip": b["ip"], "port": b["port"],
+                "bitrate": max(16000, min(BITRATE, int(grenze.group(1)))) if grenze else BITRATE}
 
     def _uebernimm(self, sdp):
         for b in lies_sdp(sdp):
             if b["art"] == "audio" and (w := self._waehle(b)):
-                self.m.setze_gegenstelle(w["ip"], w["port"], w["key"], w["pt"], w["dtmf"])
+                self.m.setze_gegenstelle(w["ip"], w["port"], w["key"], w["codec"], w["pt"], w["dtmf"], w["bitrate"])
+                self.log(f"Tonqualität: {'HD (Opus)' if w['codec'] == 'opus' else 'Telefon (G.711)'}")
                 return True
         return False
 

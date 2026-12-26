@@ -79,7 +79,7 @@ max_contacts=1
     ton = f"{d}/sounds/"
     (e / "extensions.conf").write_text("[test]\n"
         + ext("taste", "Ringing()", "Wait(1)", "Answer()", rec, "Wait(9)", "SendDTMF(2)", "Wait(15)", "Hangup()")
-        + ext("sprich", "Ringing()", "Wait(1)", "Answer()", rec, "Wait(11)", f"Playback({ton}gruen)", "Wait(13)", f"Playback({ton}ja)", "Wait(15)", "Hangup()")
+        + ext("sprich", "Ringing()", "Wait(1)", "Answer()", rec, "Wait(14)", f"Playback({ton}gruen)", "Wait(18)", f"Playback({ton}ja)", "Wait(15)", "Hangup()")
         + ext("plauder", "Answer()", rec, "Wait(10)", f"Playback({ton}rat)", "Wait(18)", f"Playback({ton}ja)", "Wait(20)", "Hangup()")
         + ext("rein", "Answer()", rec, "Wait(3)", f"Playback({ton}rein)", "Wait(18)", f"Playback({ton}ja)", "Wait(20)", "Hangup()")
         + ext("legtauf", "Answer()", "Wait(4)", "Hangup()")

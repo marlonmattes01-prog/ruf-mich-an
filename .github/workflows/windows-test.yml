@@ -1,7 +1,7 @@
 name: Windows-Test
 on:
   push:
-    branches: [hd-ton]
+    branches: [main]
 permissions:
   contents: read
 jobs:

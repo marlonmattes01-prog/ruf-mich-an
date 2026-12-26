@@ -119,6 +119,7 @@ def test_kopf_zerlegung():
 
 
 def test_verstehen():
+    assert anruf.ja_nein("Da, das stimmt.") is True and anruf.ja_nein("Da stimmt was nicht.") is not True
     for t in ("Ja, das stimmt.", "Ja.", "Genau, richtig.", "Das ist richtig", "Ja bitte", "Okay, passt so."):
         assert anruf.ja_nein(t) is True, t
     for t in ("Nein.", "Nein, das ist falsch.", "Das stimmt nicht", "Auf keinen Fall."):

@@ -143,7 +143,7 @@ def elevenlabs(cfg):
             return False
         if w == "2":
             schluessel = None
-    neu = not schluessel
+    neu = False
     while True:
         if not schluessel:
             print(f"1. Öffne {eleven.SCHLUESSEL_SEITE} und melde dich an.\n"
@@ -153,6 +153,7 @@ def elevenlabs(cfg):
             schluessel = frage_geheim("Schlüssel hier einfügen, du siehst dabei nichts (nur Enter = abbrechen): ")
             if not schluessel:
                 return False
+            neu = True
         liste = []
         try:
             liste = eleven.stimmen(schluessel)

@@ -15,10 +15,14 @@ needs a decision while you are away. Windows, spoken language is German.*
 
 - Claude führt ein freies Gespräch: Es beantwortet Rückfragen, gibt
   Empfehlungen und lässt sich unterbrechen.
+- HD-Ton (Opus, 48 kHz) statt Telefonqualität.
+- Fünf Frauenstimmen und eine Männerstimme, kostenlos und lokal. Wer will,
+  verbindet stattdessen sein [ElevenLabs](#elevenlabs-stimmen-freiwillig)-Konto.
+- Zwei Arten zu reden: normal oder freche Baddie.
 - Antworten geht gesprochen oder per Zifferntaste.
 - `/unterwegs` erlaubt Anrufe, `/zuhause` schaltet sie ab (Grundeinstellung).
 - Zwischen 21 und 8 Uhr klingelt es nicht.
-- Spracherkennung (Whisper) und Stimme (Piper) laufen auf dem eigenen PC.
+- Die Spracherkennung (Whisper) läuft auf dem eigenen PC.
 
 ## Voraussetzungen
 
@@ -33,7 +37,8 @@ needs a decision while you are away. Windows, spoken language is German.*
    nehmen, nicht „SIP-Konto eines Drittanbieters“. Mikrofon und
    Benachrichtigungen erlauben.
 2. **PC:** Dieses Projekt über **Code → Download ZIP** laden, entpacken und
-   `programm\einrichten.bat` starten. Am Ende klingelt das Handy zum Test.
+   `programm\einrichten.bat` starten. Es fragt nach Zugangsdaten, Art und
+   Stimme und spielt Hörproben ab. Am Ende klingelt das Handy zum Test.
 3. **Plugin:** In Claude Code eingeben:
 
    ```
@@ -52,9 +57,69 @@ needs a decision while you are away. Windows, spoken language is German.*
 Der PC muss an und online sein, und die Sitzung muss auf dem PC laufen, nicht
 in der Cloud.
 
+**Aktualisieren:** die neue ZIP laden und `einrichten.bat` noch einmal starten.
+Zugangsdaten und Einstellungen bleiben erhalten.
+
+## Einstellungen ändern
+
+`einstellungen.bat` im Benutzerordner unter `ClaudeAnruf` öffnet ein Menü für
+Testanruf, Stimme, Art zu reden, ElevenLabs und Linphone-Zugangsdaten.
+
+## ElevenLabs-Stimmen (freiwillig)
+
+Ohne ElevenLabs funktioniert alles kostenlos. Mit eigenem Konto klingen die
+Stimmen noch natürlicher, und Claude kann zum Beispiel lachen oder seufzen.
+
+1. Auf [elevenlabs.io](https://elevenlabs.io) ein Konto anlegen.
+2. Unter [API Keys](https://elevenlabs.io/app/developers/api-keys) einen
+   Schlüssel mit diesen Rechten erstellen:
+
+   | Recht | Wofür |
+   |---|---|
+   | Text to Speech: Access | Pflicht, damit Claude sprechen kann |
+   | Voices: Read | zeigt die Stimmen des Kontos zur Auswahl |
+   | User: Read | zeigt das restliche Guthaben |
+
+   Am besten dort auch ein Guthaben-Limit setzen.
+3. `einstellungen.bat` starten, **4 = ElevenLabs-Konto** wählen und den Schlüssel
+   mit der rechten Maustaste einfügen.
+4. Stimme aus der Liste wählen oder eine Voice-ID aus der
+   [Voice Library](https://elevenlabs.io/app/voice-library) einfügen.
+
+**Kosten:** Jeder gesprochene Satz von Claude verbraucht Credits. Beim Test
+kosteten 35 Zeichen 18 Credits (`eleven_v4_turbo`). Manche Stimmen gehen nur mit
+einem bezahlten Tarif.
+
+**Wenn etwas ausfällt** (Guthaben leer, kein Internet zu ElevenLabs), spricht
+automatisch die kostenlose Stimme weiter.
+
+**Trennen:** im selben Menü. Der Schlüssel wird vom Computer gelöscht. Auf der
+ElevenLabs-Seite muss man ihn selbst löschen.
+
+| Modell (`elevenlabs.modell`) | Eigenschaft |
+|---|---|
+| `eleven_v4_turbo` | ausdrucksstark und schnell (Standard) |
+| `eleven_flash_v2_5` | am schnellsten, etwas schlichter |
+| `eleven_v4` | beste Qualität, längere Denkpausen, etwa doppelte Kosten |
+
+## Hilfe bei Problemen
+
+| Problem | Lösung |
+|---|---|
+| Es klingelt nicht | In der App Linphone prüfen, ob das Konto angemeldet ist. Bei Android die Akku-Optimierung für Linphone ausschalten. |
+| `ruhezeit` oder `zuhause` | Es ist nach 21 Uhr, oder `/zuhause` ist aktiv. `/unterwegs` eingeben. |
+| Claude klingt starr und einfach (`gehirn: false`) | Claude Code fehlt auf dem PC oder ist nicht angemeldet. |
+| Ton klingt dumpf (`tonqualitaet: Telefon`) | In Linphone unter den Audio-Codecs **opus** einschalten. |
+| Ton hakt | `paketverlust_prozent` im Ergebnis ansehen. Über 3 liegt es meist am WLAN oder Mobilfunk. |
+| Claude versteht falsch | In `config.json` `"modell": "medium"` eintragen (genauer, aber langsamer). |
+| ElevenLabs: „fehlt das Recht“ | Das Recht beim Schlüssel nachtragen. |
+
 ## Sicherheit und Datenschutz
 
-- Das Linphone-Passwort liegt in der Windows-Anmeldeinformationsverwaltung.
+- Linphone-Passwort und ElevenLabs-Schlüssel liegen in der
+  Windows-Anmeldeinformationsverwaltung, nicht in einer Datei.
+- Mit ElevenLabs geht der Text, den Claude spricht, an ElevenLabs. Deine Stimme
+  und deine Antworten gehen nicht dorthin.
 - Das Programm nimmt keine Anrufe an und ruft nur das eigene Konto an.
 - Am Telefon hat Claude keine Werkzeuge. Es kann nur sprechen.
 - **Wer abnimmt, entscheidet.** Die Stimme wird nicht geprüft. Das Plugin weist
@@ -75,25 +140,32 @@ Sie stehen in `%USERPROFILE%\.claude-anruf\config.json`:
 | `ruhe_von`, `ruhe_bis` | Ruhezeit in vollen Stunden |
 | `klingeldauer` | Sekunden, bis aufgegeben wird |
 | `modell` | Whisper-Modell, zum Beispiel `small` oder `medium` (genauer, langsamer) |
+| `art` | `normal` oder `baddie` |
+| `stimme` | `F1` bis `F5` oder `thorsten` |
+| `elevenlabs` | `aktiv`, `stimme` (Voice-ID), `name` und `modell` |
 | `gehirn_modell` | Claude-Modell am Telefon, zum Beispiel `sonnet` oder `haiku` |
 
 Stand anzeigen: `anruf.py --modus status`
 
 ## Entwicklung
 
-Die Tests rufen eine echte Asterisk-Telefonanlage an und brauchen Linux:
+`tests/test_lokal.py` macht einen ganzen Anruf ohne Zusatzprogramme und läuft
+auch unter Windows. Die übrigen Tests rufen eine echte Asterisk-Telefonanlage an und
+brauchen Linux:
 
 ```bash
 sudo apt install asterisk espeak-ng ffmpeg
-pip install -r programm/requirements.txt pytest
+pip install -r programm/requirements.txt pytest cryptography
 pytest programm/tests
 ```
 
 | Datei | Aufgabe |
 |---|---|
 | `sip.py` | Verbindungsaufbau (SIP über TLS) |
-| `medien.py` | verschlüsselter Ton, Tasten |
-| `sprache.py` | Stimme und Spracherkennung |
+| `medien.py` | verschlüsselter HD-Ton, Tasten |
+| `sprache.py` | Stimmen und Spracherkennung |
+| `elevenlabs_stimme.py` | Stimmen von ElevenLabs |
+| `einrichten.py` | Einrichtung und Einstellungsmenü |
 | `denker.py` | Claude als Gesprächspartner |
 | `anruf.py` | Gesprächsablauf und Aufruf |
 

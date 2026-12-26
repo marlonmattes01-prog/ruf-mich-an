@@ -86,7 +86,7 @@ def ja_nein(t):
         return False
     if re.search(r"\b(nicht|falsch\w*|kein\w*|doch)\b", t):
         return None
-    if re.fullmatch(rf"(das |ist |es )*{JA}( ({JA}|{FUELL}))*", t):
+    if re.fullmatch(rf"(da |das |ist |es )*{JA}( ({JA}|{FUELL}))*", t):
         return True
     return None
 

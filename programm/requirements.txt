@@ -1,0 +1,6 @@
+numpy
+pylibsrtp>=1.0
+certifi
+keyring
+faster-whisper>=1.1
+piper-tts

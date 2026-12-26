@@ -1,0 +1,11 @@
+{
+  "name": "ruf-mich-an",
+  "owner": { "name": "Ruf mich an" },
+  "plugins": [
+    {
+      "name": "ruf-mich-an",
+      "source": "./plugin",
+      "description": "Claude Code ruft dich bei Rückfragen auf dem Handy an, wenn du außer Haus bist."
+    }
+  ]
+}

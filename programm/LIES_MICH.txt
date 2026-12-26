@@ -1,0 +1,17 @@
+CLAUDE-ANRUF - Claude ruft dich auf dem Handy an
+
+1. Konto (kostenlos, nur E-Mail): https://subscribe.linphone.org/register/email
+2. Handy: App "Linphone" installieren und mit diesem Konto anmelden
+   (normale Anmeldung, NICHT "SIP-Konto eines Drittanbieters").
+   Mikrofon und Benachrichtigungen erlauben. Bei Android zusätzlich
+   Vollbild-Benachrichtigungen erlauben und die Akku-Optimierung für Linphone ausschalten.
+3. PC: ZIP entpacken (Rechtsklick > Alle extrahieren), einrichten.bat doppelt anklicken.
+   Benutzername und Passwort eingeben, dann klingelt dein Handy zum Test.
+
+Während des Gesprächs: einfach sprechen oder die Ziffern in der App drücken.
+Außer Haus: /unterwegs eingeben, dann darf Claude anrufen.
+Wieder da: /zuhause eingeben, dann fragt Claude im Chat (Grundeinstellung).
+Der PC muss an und online sein. Zwischen 21 und 8 Uhr wird nicht angerufen.
+
+Installiert wird nach: Benutzerordner\ClaudeAnruf
+Entfernen: diesen Ordner und den Ordner .claude-anruf löschen.

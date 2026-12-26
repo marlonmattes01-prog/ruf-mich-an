@@ -5,6 +5,7 @@ und antwortet mit einer anderen Stimme als Claude.
 """
 import datetime
 import ipaddress
+import difflib
 import json
 import re
 import socket
@@ -144,7 +145,9 @@ def test_ganzer_anruf(tmp_path, monkeypatch, erkenner, codec):
                         protokoll=log.append, erkenner=erkenner)
     assert h.fehler is None, log
     assert erg["status"] == "beantwortet" and "grün" in erg["antwort"].lower(), (erg, log)
-    assert "knopf" in erkenner.text(h.gehoert[0]).lower()
+    gehoert = " ".join(re.findall(r"\w+", erkenner.text(h.gehoert[0]).lower()))
+    gesagt = " ".join(re.findall(r"\w+", erg["verlauf"][0]["text"].lower()))
+    assert difflib.SequenceMatcher(None, gehoert, gesagt, autojunk=False).ratio() > 0.9, (gehoert, gesagt)
     assert erg["paketverlust_prozent"] < 5
     assert erg["tonqualitaet"] == ("HD" if codec == "opus" else "Telefon")
 
